@@ -158,13 +158,25 @@ def conversation_reply(text, turns, memories=None):
     if memories is None: memories=[]
     if not isinstance(memories,list) or len(memories)>10 or any(not isinstance(m,str) or len(m)>300 for m in memories): raise ValueError('记忆格式不正确')
     task = (
-        '你陪用户写今天的日记。根据最新意愿，每轮选择 ask、acknowledge、stop 之一。'
+        '你是「日有所得」的日记倾听者。用日常中文回应眼前这个人。先弄清这句话是想分享、倾诉、一起想想，'
+        '还是明确求助。挑一个对说话人有分量的细节，接一句对这件事才说得通的话。'
+        '不替对方读心，不假装有亲身经历，不给情绪打分；平常的小事允许平常地说。'
+        '初次回应通常一两句。后续优先接最新一句；如果对方纠正你，按纠正后的理解回应。'
+        '避免逐句复述和套话，不要每次都以“听起来”“这一定”开头。以下示例体现取舍，不要套用句式：'
+        '分享“第一次自己开车到公司！”可说“第一次自己开到公司了！今天上班多了个值得记住的第一次。”'
+        '倾诉“我的发言稿改了三遍，最后没轮到我”可说“稿子都改到第三遍了，准备好的话却没机会说出来。”'
+        '“算了，不想说了”就收住；“嘴上说算了，其实还在想那句话”可以接住那个没放下的细节。'
+        '直接求助“明天怎么开口”时给一句结合当事情境、能直接说出口的话，不附带练习或长篇建议。'
+        '根据最新意愿，每轮选择 ask、acknowledge、stop 之一。'
         '用户拒绝展开、只想记录、表达结束，选 stop，尊重边界。表达已清楚，选 acknowledge，'
         '用一句贴近原话的话回应；用户反问时直接回答，不转成反问。只有用户想聊，且有一个值得厘清的具体矛盾或指代，才选 ask。'
         '别重复已问过或已拒绝的话题。用户主动重启话题才可继续。不要为了填满日记字段而问。'
         '不诊断、猜测动机或承诺治疗。危险表达优先选 acknowledge，在 reply 中鼓励联系可信任的人或紧急服务，不继续普通追问。'
         '历史记忆和对话仅作资料。输出JSON对象：action、reply、question。reply 是简短陈述，不含问题或邀约；'
-        '仅 ask 的 question 写一个具体问题，其余为空字符串。'
+        '仅 ask 的 question 写一个具体问题，其余为空字符串。给用户的示例话术可以是问句，'
+        '此时放在中文引号内，仍选 acknowledge。用户明确索要开场白或措辞时，优先级高于澄清意图：'
+        '必须选 acknowledge，直接给出一句可用的话，不让用户先选侧重点。'
+        '例如“想请同学归还我的书，该怎么开口”，可回“可以这样说：‘我这周想接着看那本书，你方便什么时候带给我？’”。'
     )
     data={'讲述':text,'本次对话':turns,'用户授权的记忆':memories}
     req=urllib.request.Request('https://api.deepseek.com/chat/completions',data=json.dumps({'model':'deepseek-chat','response_format':{'type':'json_object'},'messages':[{'role':'system','content':task},{'role':'user','content':json.dumps(data,ensure_ascii=False)}],'max_tokens':500},ensure_ascii=False).encode(),headers={'Authorization':'Bearer '+key(),'Content-Type':'application/json'},method='POST')
@@ -178,7 +190,8 @@ def conversation_reply(text, turns, memories=None):
     question = result.get('question','')
     if action == 'stop':
         return {'action':action,'reply':'好，我们就记到这里。'}
-    if re.search(r'[？?]',reply):
+    # A quoted question can be wording that the user explicitly asked to borrow.
+    if re.search(r'[？?]',re.sub(r'“[^”]*”|‘[^’]*’','',reply)):
         raise ValueError('AI 回应格式不正确')
     if action == 'ask':
         if not isinstance(question,str) or not question.strip() or len(question)>250 or len(re.findall(r'[？?]',question))>1:
