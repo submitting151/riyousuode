@@ -16,10 +16,6 @@ RATE=defaultdict(deque)
 GLOBAL_RATE=deque()
 METRICS_RATE=defaultdict(deque)
 
-def permitted(code):
-    expected=os.environ.get('PREVIEW_ACCESS_CODE','')
-    return len(expected)>=16 and isinstance(code,str) and hmac.compare_digest(code,expected)
-
 def limit(host):
     now=time.monotonic();q=RATE[host]
     while q and now-q[0]>60:q.popleft()
@@ -81,7 +77,6 @@ async def metrics_summary(request:Request):
 @app.post('/api/{kind}')
 async def api(kind:str, request:Request):
     if not origin or request.headers.get('origin')!=origin:return JSONResponse({'ok':False,'error':'请求来源不被允许'},403)
-    if not permitted(request.headers.get('x-preview-code')):return JSONResponse({'ok':False,'error':'体验码错误，请刷新页面重试'},403)
     if not limit(request.client.host):return JSONResponse({'ok':False,'error':'请求过于频繁，请稍后再试'},429)
     if kind not in ('ai','review'):return JSONResponse({'ok':False,'error':'此功能暂不可用'},404)
     try:
@@ -109,8 +104,6 @@ async def realtime(ws:WebSocket):
         await ws.close(code=1008);return
     await ws.accept()
     try:
-        code=await asyncio.wait_for(ws.receive_text(),timeout=10)
-        if not permitted(code):await ws.close(code=1008);return
         workspace=os.environ.get('ALIYUN_WORKSPACE_ID','');api_key=os.environ.get('ALIYUN_API_KEY','')
         if not re.fullmatch(r'[A-Za-z0-9_-]+',workspace) or not api_key:raise ValueError('语音服务未配置')
         url='wss://'+workspace+'.cn-beijing.maas.aliyuncs.com/api-ws/v1/realtime?model=qwen3-asr-flash-realtime'
@@ -147,4 +140,3 @@ async def realtime(ws:WebSocket):
     finally:
         try:await ws.close()
         except Exception:pass
-
