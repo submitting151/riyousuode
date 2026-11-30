@@ -16,6 +16,46 @@ def key():
                 break
     return value
 
+def diary_model(task, data, max_tokens):
+    messages = [{'role':'system','content':task}, {'role':'user','content':json.dumps(data,ensure_ascii=False)}]
+    body = {'model':'deepseek-chat','response_format':{'type':'json_object'},'messages':messages,'max_tokens':max_tokens}
+    req = urllib.request.Request('https://api.deepseek.com/chat/completions',data=json.dumps(body).encode(),
+        headers={'Authorization':'Bearer '+key(),'Content-Type':'application/json'},method='POST')
+    with urllib.request.urlopen(req,timeout=45) as response:
+        raw=json.load(response)
+    return json.loads(raw['choices'][0]['message']['content'])
+
+def compact_earlier_turns(turns):
+    """Use extractive notes only at finalization. Keep short replies, questions and recent context verbatim."""
+    earlier = turns[:-4]
+    passages = {str(i):t['content'] for i,t in enumerate(earlier) if t['role']=='user' and len(t['content'])>120}
+    if sum(map(len,passages.values())) < 1000:
+        return turns
+    task = ('为日记整理选取证据。输入是早期用户发言。输出 JSON 对象，每个输入编号对应按原顺序排列的原文片段数组。'
+            '保留事件、情绪原话、转折、否定、改口及其指代。只删口头填充和重复；不确定就保留整段。不得概括改写。')
+    try:
+        selected = diary_model(task,passages,1600)
+        if not isinstance(selected,dict):
+            return turns
+        result = list(turns)
+        for index, original in passages.items():
+            quotes = selected.get(index)
+            if not isinstance(quotes,list) or not quotes:
+                continue
+            end = 0
+            for quote in quotes:
+                if not isinstance(quote,str) or not quote.strip(): break
+                start = original.find(quote,end)
+                if start<0: break
+                end = start+len(quote)
+            else:
+                condensed = ' […] '.join(quotes)
+                if len(condensed)<len(original):
+                    result[int(index)] = {'role':'user','content':condensed}
+        return result
+    except (ValueError, OSError, KeyError, IndexError, TypeError):
+        return turns
+
 def generate(kind, text, question='', answer='', memories=None, turns=None, pending=''):
     if not key(): raise ValueError('未找到 DeepSeek 密钥')
     if kind == 'listen':
@@ -33,7 +73,7 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
             checked_turns(turns, final=True)
             if not isinstance(pending,str) or len(pending)>1200:
                 raise ValueError('最后的补充过长')
-            data = {'最初讲述':text, '按时间排列的对话':turns, '用户最后的补充':pending}
+            data = {'最初讲述':text, '按时间排列的对话':compact_earlier_turns(turns), '用户最后的补充':pending}
             user_words = [text, *(t['content'] for t in turns if t['role']=='user'), pending]
             task += (
                 '按角色和时间整理。助手说的话只用于解释指代，例如用户答“后者”时回看上一个问题。'
@@ -41,12 +81,13 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
                 '若“嗯”“是”等无法唯一指向某个选项，省略该推断。后续纠正优先于早先表述，包括最后的补充。'
                 '每个非空文字字段另在 sources 对象的同名键下给出支持它的用户原话数组。'
                 '明确选项的短答可用“后者”等原话作依据。moods.evidence 必须逐字取自用户。'
+                '新增 reflection 字符串，写成可编辑的第一人称感受梳理。抓住一个有依据的细节：'
+                '事情发生时和后来感受如何变化，或者两种感受为何能同时存在。只有用户自己说过原因或在意的事才写进去。'
+                '区分事后的改口和当时真的经历了情绪变化。不要把事件硬填成开心或难受；不推断深层动机。'
+                '只有一个事实、只有情绪词或会与 summary 重复就留空。非空时在 sources.reflection 中逐字引用支撑原话。'
             )
     else: raise ValueError('无效请求')
-    req = urllib.request.Request('https://api.deepseek.com/chat/completions', data=json.dumps({'model':'deepseek-chat','response_format':{'type':'json_object'},'messages':[{'role':'system','content':'你是克制、温和的日记整理助手。除用户明确提供的历史记忆外，只处理本次内容。'+task},{'role':'user','content':json.dumps(data,ensure_ascii=False)}], 'max_tokens':1200},ensure_ascii=False).encode(), headers={'Authorization':'Bearer '+key(),'Content-Type':'application/json'},method='POST')
-    with urllib.request.urlopen(req,timeout=45) as response:
-        raw=json.load(response)
-    result=json.loads(raw['choices'][0]['message']['content'])
+    result = diary_model('你是克制、温和的日记整理助手。除用户明确提供的历史记忆外，只处理本次内容。'+task,data,1600)
     if kind == 'listen':
         if not all(isinstance(result.get(k),str) for k in ('recap','question')): raise ValueError('AI 返回格式不正确')
         q=result['question'].strip()
@@ -58,6 +99,10 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
             return isinstance(quote,str) and bool(quote.strip()) and any(quote in line for line in words)
         if turns is not None:
             sources = result.pop('sources', {})
+            evidence = sources.get('reflection') if isinstance(sources,dict) else None
+            if not (isinstance(result.get('reflection'),str) and result['reflection'].strip()
+                    and isinstance(evidence,list) and evidence and all(grounded(q) for q in evidence)):
+                result['reflection']=''
             for field in ('summary','happy','hard','one'):
                 if not result[field]: continue
                 quotes = sources.get(field) if isinstance(sources,dict) else None
