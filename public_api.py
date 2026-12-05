@@ -16,11 +16,11 @@ RATE=defaultdict(deque)
 GLOBAL_RATE=deque()
 METRICS_RATE=defaultdict(deque)
 
-def limit(host):
-    now=time.monotonic();q=RATE[host]
+def limit(host, summary=False):
+    now=time.monotonic();q=RATE[(host,summary)]
     while q and now-q[0]>60:q.popleft()
     while GLOBAL_RATE and now-GLOBAL_RATE[0]>3600:GLOBAL_RATE.popleft()
-    if len(q)>=10 or len(GLOBAL_RATE)>=60:return False
+    if len(q)>=(2 if summary else 10) or len(GLOBAL_RATE)>=60:return False
     q.append(now);GLOBAL_RATE.append(now)
     return True
 
@@ -77,18 +77,20 @@ async def metrics_summary(request:Request):
 @app.post('/api/{kind}')
 async def api(kind:str, request:Request):
     if not origin or request.headers.get('origin')!=origin:return JSONResponse({'ok':False,'error':'请求来源不被允许'},403)
-    if not limit(request.client.host):return JSONResponse({'ok':False,'error':'请求过于频繁，请稍后再试'},429)
     if kind not in ('ai','review'):return JSONResponse({'ok':False,'error':'此功能暂不可用'},404)
     try:
-        if int(request.headers.get('content-length','0'))>100000:raise ValueError('请求过长')
+        byte_limit=256000 if kind=='ai' else 100000
+        if int(request.headers.get('content-length','0'))>byte_limit:raise ValueError('请求过长')
         chunks=[];size=0
         async for chunk in request.stream():
             size+=len(chunk)
-            if size>100000:raise ValueError('请求过长')
+            if size>byte_limit:raise ValueError('请求过长')
             chunks.append(chunk)
         raw=b''.join(chunks)
         d=json.loads(raw)
         if not isinstance(d,dict):raise ValueError('请求格式不正确')
+        if not limit(request.client.host,kind=='ai' and d.get('kind')=='conversation_summary'):
+            return JSONResponse({'ok':False,'error':'当前请求频繁或共享额度已满，请稍后再试'},429)
         if kind=='review':result=await asyncio.to_thread(server.weekly_review,d.get('entries'))
         else:
             result=await asyncio.to_thread(server.diary_ai,d)

@@ -96,13 +96,26 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
                 '只有一个事实、只有情绪词或会与 summary 重复就留空。非空时在 sources.reflection 中逐字引用支撑原话。'
             )
     else: raise ValueError('无效请求')
-    result = diary_model('你是克制、温和的日记整理助手。除用户明确提供的历史记忆外，只处理本次内容。'+task,data,1600)
+    instruction = '你是克制、温和的日记整理助手。除用户明确提供的历史记忆外，只处理本次内容。'+task
+    if turns is not None:
+        for attempt in range(2):
+            try:
+                result = diary_model(instruction,data,3000)
+                return validate_draft(kind,result,text,answer,user_words)
+            except (ValueError,KeyError,IndexError,TypeError) as exc:
+                if attempt: raise ValueError('两次生成的草稿格式或引用仍无法核对') from exc
+                instruction += '重新输出完整但简短的 JSON；sources.summary 的每个引文都必须是连续用户原话，不能改写或拼接。'
+    result = diary_model(instruction,data,1600)
+    return validate_draft(kind,result,text,answer,None)
+
+def validate_draft(kind,result,text,answer,user_words):
+    if not isinstance(result,dict): raise ValueError('AI 返回格式不正确')
     if kind == 'listen':
         if not all(isinstance(result.get(k),str) for k in ('recap','question')): raise ValueError('AI 返回格式不正确')
         q=result['question'].strip()
         if q.count('？')+q.count('?')>1: raise ValueError('AI 返回多个问题')
     else:
-        words = user_words if turns is not None else [text, answer]
+        words = user_words if user_words is not None else [text, answer]
         def grounded(quote):
             return isinstance(quote,str) and bool(quote.strip()) and any(quote in line for line in words)
         paragraphs = result.get('summary')
@@ -127,7 +140,7 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
                         explicit = bool(re.search(emphasis,quote)) and not re.search(r'(?:不是|并非|算不上).{0,4}'+emphasis,quote)
                         points[point] = explicit or points.get(point,False)
             result[field] = '\n'.join(sorted(points,key=points.get,reverse=True))
-        if turns is not None:
+        if user_words is not None:
             sources = result.pop('sources', {})
             evidence = sources.get('reflection') if isinstance(sources,dict) else None
             if not (isinstance(result.get('reflection'),str) and result['reflection'].strip()
@@ -137,9 +150,14 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
                 if not result[field]: continue
                 quotes = sources.get(field) if isinstance(sources,dict) else None
                 if not isinstance(quotes,list) or not quotes or not all(grounded(q) for q in quotes):
-                    raise ValueError('草稿依据无法核对，请重新整理')
+                    if field=='one':
+                        result[field]=''
+                    else:
+                        raise ValueError('草稿依据无法核对，请重新整理')
+            if not result['summary']:
+                raise ValueError('草稿正文为空')
         valid_moods = [m for m in result['moods'] if isinstance(m,dict) and isinstance(m.get('label'),str) and grounded(m.get('evidence'))]
-        if turns is None and (len(valid_moods)!=len(result['moods']) or len(valid_moods)>3):
+        if user_words is None and (len(valid_moods)!=len(result['moods']) or len(valid_moods)>3):
             raise ValueError('AI 情绪依据无法核对')
         result['moods'] = valid_moods[:3]
     return result
