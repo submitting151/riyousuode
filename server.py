@@ -2,6 +2,7 @@ import json, os, re, urllib.request, urllib.error, socket, threading, asyncio, s
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 from functools import partial
+import diagnostics
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 ROOT = PROJECT_ROOT / 'web'
@@ -34,8 +35,10 @@ def compact_earlier_turns(turns):
     task = ('为日记整理选取证据。输入是早期用户发言。输出 JSON 对象，每个输入编号对应按原顺序排列的原文片段数组。'
             '保留事件、情绪原话、转折、否定、改口及其指代。只删口头填充和重复；不确定就保留整段。不得概括改写。')
     try:
-        selected = diary_model(task,passages,1600)
+        with diagnostics.timed('compact_ms'):
+            selected = diary_model(task,passages,1600)
         if not isinstance(selected,dict):
+            diagnostics.mark('compact_fallback')
             return turns
         result = list(turns)
         for index, original in passages.items():
@@ -54,6 +57,7 @@ def compact_earlier_turns(turns):
                     result[int(index)] = {'role':'user','content':condensed}
         return result
     except (ValueError, OSError, KeyError, IndexError, TypeError):
+        diagnostics.mark('compact_fallback')
         return turns
 
 def generate(kind, text, question='', answer='', memories=None, turns=None, pending=''):
@@ -80,6 +84,7 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
         data = {'讲述':text,'追问':question,'回答':answer}
         if turns is not None:
             checked_turns(turns, final=True)
+            diagnostics.mark('turns',len(turns))
             if not isinstance(pending,str) or len(pending)>1200:
                 raise ValueError('最后的补充过长')
             data = {'最初讲述':text, '按时间排列的对话':compact_earlier_turns(turns), '用户最后的补充':pending}
@@ -100,10 +105,16 @@ def generate(kind, text, question='', answer='', memories=None, turns=None, pend
     if turns is not None:
         for attempt in range(2):
             try:
-                result = diary_model(instruction,data,3000)
-                return validate_draft(kind,result,text,answer,user_words)
+                with diagnostics.timed(f'generate_{attempt+1}_ms'):
+                    result = diary_model(instruction,data,3000)
+                with diagnostics.timed(f'validate_{attempt+1}_ms'):
+                    return validate_draft(kind,result,text,answer,user_words)
             except (ValueError,KeyError,IndexError,TypeError) as exc:
+                reason = 'citation_errors' if str(exc)=='草稿依据无法核对，请重新整理' else 'json_errors' if isinstance(exc,json.JSONDecodeError) else 'schema_errors'
+                marks=diagnostics.current.get()
+                if marks is not None:diagnostics.mark(reason,marks.get(reason,0)+1)
                 if attempt: raise ValueError('两次生成的草稿格式或引用仍无法核对') from exc
+                diagnostics.mark('retry')
                 instruction += '重新输出完整但简短的 JSON；sources.summary 的每个引文都必须是连续用户原话，不能改写或拼接。'
     result = diary_model(instruction,data,1600)
     return validate_draft(kind,result,text,answer,None)
@@ -198,7 +209,8 @@ def conversation_reply(text, turns, memories=None):
     )
     data={'讲述':text,'本次对话':turns,'用户授权的记忆':memories}
     req=urllib.request.Request('https://api.deepseek.com/chat/completions',data=json.dumps({'model':'deepseek-chat','response_format':{'type':'json_object'},'messages':[{'role':'system','content':task},{'role':'user','content':json.dumps(data,ensure_ascii=False)}],'max_tokens':500},ensure_ascii=False).encode(),headers={'Authorization':'Bearer '+key(),'Content-Type':'application/json'},method='POST')
-    with urllib.request.urlopen(req,timeout=45) as response:raw=json.load(response)
+    with diagnostics.timed('model_ms'):
+        with urllib.request.urlopen(req,timeout=45) as response:raw=json.load(response)
     result=json.loads(raw['choices'][0]['message']['content'])
     if not isinstance(result,dict) or not isinstance(result.get('reply'),str) or not result['reply'].strip() or len(result['reply'])>2000:raise ValueError('AI 回复格式不正确')
     action = result.get('action')
