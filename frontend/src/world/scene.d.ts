@@ -1,11 +1,19 @@
-type SceneMemory = { id: string; island: number; color: string };
-type Target = "tree" | "mood" | "core" | `ball:${string}` | `island:${number}`;
+export type Phase = "night" | "warm" | "dusk";
 export function mountScene(
   root: HTMLElement,
-  select: (target: Target) => void,
+  select: (target: string) => void,
   onUnavailable: () => void,
 ): {
-  update(records: SceneMemory[]): void;
+  update(state: {
+    phase: Phase;
+    emotion: string;
+    color: string;
+    heart: string;
+    records: { id: string; color: string }[];
+    beacon: boolean;
+    mill: boolean;
+    crystals: boolean;
+  }): void;
   zoom(amount: number): void;
   home(): void;
   dispose(): void;

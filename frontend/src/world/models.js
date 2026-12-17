@@ -56,13 +56,13 @@ function sculpture(seed) {
   return { random, blob, box, column, build };
 }
 
-export function terrain(index) {
-  const { random, blob, column, build } = sculpture(71 + index);
-  const radius = index === 0 ? 3.45 : 2.13;
-  const grass = ["#56b7a6", "#74c5ab", "#b9ca78"][index];
-  const rim = ["#308f90", "#51a598", "#8eb677"][index];
-  const rock = ["#4a4b85", "#5e5c9b", "#716095", "#42456e", "#9672a1", "#596397"];
-  column("#464375", 0, -radius * 0.39, 0, radius * 0.95, radius * 0.38, radius * 0.68, 12);
+export function terrain() {
+  const { random, blob, column, build } = sculpture(71);
+  const radius = 3.45;
+  const grass = "#43748b";
+  const rim = "#326086";
+  const rock = ["#181a43", "#293469", "#322755", "#19172f", "#52406f", "#273560"];
+  column("#19193b", 0, -radius * 0.39, 0, radius * 0.95, radius * 0.38, radius * 0.68, 12);
   for (let i = 0; i < 28; i++) {
     const a = (i * tau) / 28;
     const r = radius * (0.7 + random() * 0.085);
@@ -91,7 +91,7 @@ export function terrain(index) {
       const tail = 2 + Math.floor(random() * 6);
       for (let j = 0; j < tail; j++)
         blob(
-          j % 2 ? rim : "#55c5ad",
+          j % 2 ? rim : "#4a99ac",
           x * 1.066,
           -0.23 - 0.13 * j,
           z * 1.066,
@@ -129,13 +129,13 @@ export function terrain(index) {
       z = Math.sin(a) * r;
     if (z > 0 && Math.abs(x) < 0.6) continue;
     const s = (z > 0 ? 0.14 : 0.32) + random() * 0.16;
-    blob(i % 2 ? "#3c9993" : "#86d69a", x, 0.11, z, s, s * 0.86, s);
-    if (z < 0.65) {
-      const h = (0.58 + random() * 0.64) * (index === 0 ? 1.17 : 1);
+    blob(i % 2 ? "#3c9993" : "#56a4ab", x, 0.11, z, s, s * 0.86, s);
+    if (z < 0.65 && (Math.abs(x) < 1.65 || z < -0.98)) {
+      const h = (0.58 + random() * 0.64) * 1.07;
       column("#824f60", x, h * 0.3, z, 0.05, 0.09, h * 0.58, 6);
       column("#247982", x, h * 0.64, z, 0, h * 0.33, h * 0.79, 7);
-      column("#40a18c", x, h * 0.9, z, 0, h * 0.26, h * 0.69, 7);
-      column("#6cc398", x, h * 1.1, z, 0, h * 0.18, h * 0.5, 7);
+      column("#286d80", x, h * 0.9, z, 0, h * 0.26, h * 0.69, 7);
+      column("#409594", x, h * 1.1, z, 0, h * 0.18, h * 0.5, 7);
     }
   }
   for (const side of [-1, 1]) {
@@ -145,28 +145,6 @@ export function terrain(index) {
       column("#83516b", x, 0.17, z, 0.033, 0.048, 0.35, 6);
       blob("#ffe391", x, 0.38, z, 0.086, 0.112, 0.086);
     }
-  }
-  return build();
-}
-
-export function tree(color, seed) {
-  const { column, blob, random, build } = sculpture(seed);
-  column("#784d62", 0, 0.56, 0, 0.108, 0.23, 1.17, 8, -0.09);
-  for (let i = 0; i < 6; i++) {
-    const a = (i * tau) / 6;
-    const x = Math.cos(a),
-      z = Math.sin(a);
-    column("#815869", x * 0.21, 0.095, z * 0.21, 0.1, 0.14, 0.52, 6, x * 0.95);
-    column("#905765", x * 0.28, 1.11, z * 0.24, 0.055, 0.105, 0.95, 6, -x * 0.8);
-    blob(color, x * 0.56, 1.48 + random() * 0.36, z * 0.44, 0.62, 0.58, 0.59, 1);
-  }
-  blob(color, 0, 2.03, 0, 0.78, 0.76, 0.7, 1);
-  for (let i = 0; i < 39; i++) {
-    const a = random() * tau,
-      h = random() * 1.16;
-    const r = 0.88 - h * 0.3;
-    const tint = new T.Color(color).lerp(new T.Color("#ffead6"), random() * 0.38);
-    blob(tint, Math.cos(a) * r, 1.25 + h, Math.sin(a) * r, 0.25, 0.26, 0.23);
   }
   return build();
 }
