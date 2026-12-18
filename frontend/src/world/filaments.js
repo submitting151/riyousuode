@@ -5,12 +5,12 @@ import { randomSource } from "./sky";
 const vector = (...coords) => new T.Vector3(...coords);
 const tau = Math.PI * 2;
 // Tubes, luminous sheaths and sparks are batched separately for the whole canopy.
-export function filamentTree(color, emotion, glow) {
+export function filamentTree(palette, emotion, glow) {
   const tree = new T.Group(),
     rng = randomSource(389);
-  const tangled = ["焦虑", "愤怒"].includes(emotion),
-    low = emotion === "忧伤";
-  const crown = emotion === "开心" ? 1.12 : low ? 0.76 : 1;
+  const tangled = ["焦虑", "愤怒", "惊恐", "讨厌"].includes(emotion),
+    low = ["忧伤", "低落"].includes(emotion);
+  const crown = emotion === "高兴" ? 1.12 : low ? 0.76 : 1;
   const strands = [],
     aura = [],
     points = [],
@@ -45,11 +45,18 @@ export function filamentTree(color, emotion, glow) {
       colors.push(tint.r, tint.g, tint.b);
     }
   }
-  const primary = new T.Color(color).multiplyScalar(0.85),
+  const strandTint = (i) =>
+      new T.Color(
+        palette[
+          i % 3 === 1 && palette.length > 1 ? 1 + (Math.floor(i / 3) % (palette.length - 1)) : 0
+        ],
+      ),
     white = new T.Color("#fff8e6");
   for (let i = 0; i < 14; i++) {
     const a = i * 2.4;
-    const tint = primary.clone().lerp(white, 0.14 + rng() * 0.35);
+    const tint = strandTint(i)
+      .clone()
+      .lerp(white, 0.04 + rng() * 0.2);
     const dx = Math.cos(a),
       dz = Math.sin(a);
     const root = 1.3 + rng() * 0.86;
@@ -73,9 +80,9 @@ export function filamentTree(color, emotion, glow) {
       dx = Math.cos(a),
       dz = Math.sin(a) * 0.84;
     const h = 5.72 - r * 0.84 + rng() * 0.73 - (low ? 0.66 : 0);
-    const tint = primary
+    const tint = strandTint(i)
       .clone()
-      .lerp(new T.Color(i % 3 === 0 ? "#ffd398" : "#ffe8ff"), rng() * 0.37);
+      .lerp(new T.Color(i % 3 === 0 ? "#ffd398" : "#ffe8ff"), rng() * 0.21);
     const elbow = vector(dx * r * 0.57, h - 0.49, dz * r * 0.55);
     const end = vector(dx * r, h, dz * r);
     const b = vector(dx * r * 0.34, 2.5 + rng() * 0.45, dz * r * 0.28);

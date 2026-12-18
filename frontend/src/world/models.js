@@ -4,7 +4,7 @@ import { randomSource } from "./sky";
 
 const tau = Math.PI * 2;
 // Bake each miniature into one vertex-coloured mesh to keep mobile draw calls low.
-function sculpture(seed) {
+export function sculpture(seed) {
   const random = randomSource(seed);
   const pieces = [];
   function add(geometry, color, x, y, z, sx = 1, sy = 1, sz = 1, rx = 0, ry = 0, rz = 0) {
@@ -53,7 +53,7 @@ function sculpture(seed) {
       new T.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.88 }),
     );
   }
-  return { random, blob, box, column, build };
+  return { random, blob, box, column, build, add };
 }
 
 export function terrain() {

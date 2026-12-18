@@ -1,3 +1,28 @@
+import { landmark, traveller } from "./landmarks";
+import { edge, tints } from "./atlas";
+const vec = (...p) => new T.Vector3(...p);
+const ease = (t) => t * t * (3 - 2 * t);
+const clamp = T.MathUtils.clamp;
+function ball(colors, size) {
+  const g = new T.SphereGeometry(size, 24, 16);
+  const palette = colors.map((c) => new T.Color(c));
+  const data = [];
+  const a = g.attributes.position;
+  for (let i = 0; i < a.count; i++) {
+    const u = (a.getX(i) * 0.44 - a.getY(i) * 0.89) / size;
+    const tint = palette[0].clone();
+    for (let j = 1; j < palette.length; j++) {
+      const start = 0.03 + ((j - 1) * 0.99) / (palette.length - 1);
+      tint.lerp(palette[j], ease(clamp((u - start + 0.06) * 3.5, 0, 1)));
+    }
+    data.push(tint.r, tint.g, tint.b);
+  }
+  g.setAttribute("color", new T.Float32BufferAttribute(data, 3));
+  return new T.Mesh(
+    g,
+    new T.MeshPhongMaterial({ vertexColors: true, shininess: 62, specular: 0xfff2ef }),
+  );
+}
 import * as T from "three";
 import { blades, lighthouse, terrain, windmill } from "./models";
 import { filamentTree } from "./filaments";
@@ -25,7 +50,7 @@ function haloTexture() {
   ctx.fillRect(0, 0, 96, 96);
   return new T.CanvasTexture(canvas);
 }
-export function mountScene(root, select, onUnavailable) {
+export function mountScene(root, select, onUnavailable, arrived) {
   const sky = document.createElement("canvas");
   sky.className = "world-sky";
   const renderer = new T.WebGLRenderer({
@@ -37,10 +62,7 @@ export function mountScene(root, select, onUnavailable) {
   canvas.setAttribute("aria-hidden", "true");
   root.prepend(sky, canvas);
   const scene = new T.Scene();
-  const camera = new T.OrthographicCamera(-10, 10, 6, -6, 0.1, 100);
-  const angle = 0.34;
-  camera.position.set(0, Math.sin(angle) * 35, Math.cos(angle) * 35);
-  camera.lookAt(0, 0, 0);
+  const camera = new T.PerspectiveCamera(34, 1, 0.1, 140);
   scene.add(new T.HemisphereLight("#fff4ee", "#b28bbf", 1.87));
   const sun = new T.DirectionalLight("#fff1ca", 2.18);
   sun.position.set(-5, 10, 5);
@@ -72,8 +94,8 @@ export function mountScene(root, select, onUnavailable) {
     return item;
   }
 
-  const island = place(scene, new T.Group(), 0, 0, 0, "core");
-  const ground = place(island, terrain(), 0, 0, 0);
+  const island = place(scene, new T.Group(), 0, 0, 0, "island:0");
+  const ground = place(island, terrain(), 0, 0, 0, "ground:0");
   ground.scale.y = 0.78;
   const beacon = place(island, lighthouse(), -2.29, 0.06, 0.05, "beacon");
   beacon.scale.setScalar(0.53);
@@ -137,23 +159,7 @@ export function mountScene(root, select, onUnavailable) {
     );
   }
   const heart = place(island, new T.Group(), 0, 1.12, 1.68, "core");
-  const sphere = place(
-    heart,
-    new T.Mesh(
-      new T.SphereGeometry(0.473, 36, 24),
-      new T.MeshStandardMaterial({
-        color: "#ffb44d",
-        emissive: "#ff9d31",
-        emissiveIntensity: 0.87,
-        roughness: 0.14,
-      }),
-    ),
-    0,
-    0,
-    0,
-  );
-  light(heart, "#ffd888", 0, 0, 0.51, 2.52, 1);
-  light(heart, "#fff6a8", -0.17, 0.19, 0.47, 0.61, 1);
+  const heartLight = light(heart, "#ffb643", 0, 0, 0, 3.1, 0.77);
   const rings = place(heart, new T.Group(), 0, 0, 0);
   for (let i = 0; i < 2; i++) {
     const ring = new T.Mesh(
@@ -163,19 +169,19 @@ export function mountScene(root, select, onUnavailable) {
     ring.rotation.set(0.9 + i * 0.31, 0.24, i * 1.8 + 0.35);
     rings.add(ring);
   }
-  const dust = [];
-  for (let i = 0; i < 510; i++)
-    dust.push((random() - 0.5) * 18, (random() - 0.4) * 12, random() * 11 - 6);
-  const particles = place(
-    island,
+  const dots = [];
+  for (let i = 0; i < 2100; i++)
+    dots.push((random() - 0.5) * 59, (random() - 0.5) * 31, (random() - 0.5) * 42);
+  const dust = place(
+    scene,
     new T.Points(
-      new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(dust, 3)),
+      new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(dots, 3)),
       new T.PointsMaterial({
-        color: "#ffe8ba",
-        size: 0.086,
-        transparent: true,
-        opacity: 0.85,
+        size: 0.137,
         map: glow,
+        color: "#ffeac1",
+        transparent: true,
+        opacity: 0.92,
         depthWrite: false,
         blending: T.AdditiveBlending,
       }),
@@ -184,112 +190,481 @@ export function mountScene(root, select, onUnavailable) {
     0,
     0,
   );
-  const fruit = place(island, new T.Group(), 0, 0, 0);
-  let tree,
-    state,
-    width = 0,
-    height = 0,
-    frame,
-    scale = 1,
-    yaw = 0,
-    pitch = 0,
-    last = -100;
-  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const regions = [island],
+    landmarks = [],
+    fields = [ground],
+    halos = [];
+  for (let i = 1; i <= 4; i++) {
+    const reg = place(scene, new T.Group(), 0, 0, 0, "island:" + i);
+    regions.push(reg);
+    const field = place(reg, ground.clone(), 0, 0, 0, "ground:" + i);
+    field.material = ground.material.clone();
+    fields.push(field);
+    const model = landmark(i);
+    landmarks.push(model);
+    place(reg, model.group, 0, 0.03, -0.39, "land:" + i);
+    halos.push(light(reg, tints[i], 0, 1.2, -1.46, 10, 0.68));
+  }
+  const avatar = traveller(),
+    actor = place(scene, avatar.group, 1, 0.14, 2.18, "walk");
+  const crown = light(island, "#c9a2ff", 0, 3.9, -0.12, 7.3, 0.52);
   const baseLight = scene.children.find((c) => c.isHemisphereLight);
-  const crownLight = light(island, "#ffc0ee", 0, 3.8, -0.1, 7.4, 0.55);
+  const bridges = new T.Group();
+  scene.add(bridges);
+  const reduce = matchMedia("(prefers-reduced-motion: reduce)");
+  const keys = new Set();
+  const aim = vec(),
+    viewAxis = vec();
+  let width = 0,
+    height = 0,
+    narrow = false,
+    tree,
+    orb,
+    state,
+    frame,
+    last = 0,
+    time = 0,
+    treeKey = "",
+    heartKey = "",
+    roadKey = "";
+  let focus = -1,
+    located = 0,
+    flight,
+    goal = null,
+    yaw = 0,
+    pitch = 0.42,
+    zoom = 1,
+    follow = false,
+    drag;
+  let roads = {},
+    runners = [],
+    beads = [],
+    pins = [];
+  function positionRegions() {
+    const coords = narrow
+      ? [
+          [0, 0, 0],
+          [-5.55, 6.7, -10],
+          [5.6, 7.25, -8],
+          [-5, -5, 7],
+          [5, -5.65, 5.7],
+        ]
+      : [
+          [0, 0, 0],
+          [-12.35, 3.55, -7.5],
+          [12.1, 4.22, -6.15],
+          [-10.75, -1.18, 6.7],
+          [10.9, -2.16, 5.44],
+        ];
+    regions.forEach((reg, i) => {
+      reg.position.set(...coords[i]);
+      reg.scale.setScalar(i ? (narrow ? 0.68 : i > 2 ? 0.77 : 0.88) : 1);
+    });
+  }
+  // Endpoints are on the coast. Arc length sampling keeps all ten slots evenly spaced on bends.
+  function path(a, b) {
+    const p = regions[a].position,
+      q = regions[b].position;
+    const dir = q.clone().sub(p).setY(0).normalize();
+    const coast = narrow && !a ? vec(Math.sign(dir.x) * 0.9, 0, Math.sign(dir.z) * 0.45) : dir;
+    const begin = p.clone().addScaledVector(coast, 3.02 * regions[a].scale.x);
+    const end = q.clone().addScaledVector(dir, -3.02 * regions[b].scale.x);
+    const normal = vec(-dir.z, 0, dir.x);
+    const turn = a
+      ? a + b === 5
+        ? 7.9
+        : 2.7
+      : (b % 2 ? 1 : -1) * (b > 2 ? -1 : 1) * (narrow ? -2.65 : 2.9);
+    const at = (u, k, h) =>
+      begin
+        .clone()
+        .lerp(end, u)
+        .addScaledVector(normal, turn * k)
+        .add(vec(0, h + 0.1, 0));
+    return new T.CatmullRomCurve3([
+      at(0, 0, 0),
+      at(0.27, 1, a ? 1.4 : 0.42),
+      at(0.55, a && a + b === 5 ? 1 : 0.55, a ? 2.8 : -0.45),
+      at(0.8, -0.49, a ? 1.6 : -0.32),
+      at(1, 0, 0),
+    ]);
+  }
+  function refreshRoads() {
+    if (!state || !width) return;
+    const signature = JSON.stringify([narrow, state.roads, state.active]);
+    if (signature === roadKey) return;
+    roadKey = signature;
+    release(bridges);
+    bridges.clear();
+    roads = {};
+    beads = [];
+    runners = [];
+    for (const [k, data] of Object.entries(state.roads)) {
+      const [a, b] = k.split("-").map(Number);
+      if (a && k !== state.active) continue;
+      const curve = (roads[k] = path(a, b));
+      const group = place(bridges, new T.Group(), 0, 0, 0, "road:" + k);
+      const color = data.tint;
+      const selected = k === state.active;
+      const strip = (g, c, opacity) => {
+        const mesh = new T.Mesh(
+          g,
+          new T.MeshBasicMaterial({
+            color: c,
+            transparent: true,
+            opacity,
+            side: T.DoubleSide,
+            depthWrite: false,
+          }),
+        );
+        group.add(mesh);
+      };
+      const xyz = [],
+        faces = [];
+      for (let i = 0; i <= 96; i++) {
+        const p = curve.getPointAt(i / 96),
+          d = curve.getTangentAt(i / 96);
+        const across = vec(-d.z, 0, d.x).normalize();
+        for (const f of [-1, 1])
+          xyz.push(
+            ...p
+              .clone()
+              .addScaledVector(across, f * 0.39)
+              .toArray(),
+          );
+        const n = i * 2;
+        if (i) faces.push(n - 2, n - 1, n, n, n - 1, n + 1);
+      }
+      const deck = new T.BufferGeometry().setAttribute(
+        "position",
+        new T.Float32BufferAttribute(xyz, 3),
+      );
+      deck.setIndex(faces);
+      strip(deck, color, selected ? 0.6 : 0.29);
+      for (const f of [-1, 1]) {
+        const pts = Array.from({ length: 97 }, (_, i) =>
+          vec(...xyz.slice(i * 6 + (f > 0 ? 3 : 0), i * 6 + (f > 0 ? 6 : 3))),
+        );
+        strip(new T.TubeGeometry(new T.CatmullRomCurve3(pts), 96, 0.032, 5), color, 0.95);
+      }
+      strip(new T.TubeGeometry(curve, 96, 0.041, 5), "#ffefbd", selected ? 0.87 : 0.53);
+      runners.push({ curve, glint: light(group, color, 0, 0, 0, 1.73, 0.94) });
+      for (let j = 0; j < 10; j++) {
+        const record = data.items[j],
+          p = curve.getPointAt((j + 0.5) / 10);
+        const obj = record
+          ? ball(record.colors, 0.228)
+          : new T.Mesh(
+              new T.OctahedronGeometry(0.105),
+              new T.MeshBasicMaterial({ color: "#fff6df" }),
+            );
+        place(
+          group,
+          obj,
+          p.x,
+          p.y + 0.28,
+          p.z,
+          record ? "ball:" + k + ":" + record.id : "empty:" + k,
+        );
+        if (record) light(obj, record.colors[0], 0, 0, 0, 1.3, 0.78);
+        beads.push({ obj, y: obj.position.y, j });
+      }
+    }
+  }
   function update(next) {
-    if (!tree || state.emotion !== next.emotion || state.color !== next.color) {
+    const change = state?.phase !== next.phase;
+    if (!!state?.harbour !== next.harbour) {
+      const old = landmarks[0].group;
+      regions[1].remove(old);
+      release(old);
+      landmarks[0] = landmark(next.harbour ? 5 : 1);
+      place(regions[1], landmarks[0].group, 0, 0.03, -0.39, "land:1");
+    }
+    state = next;
+    if (change && width) paintSky(sky, width, height, state.phase);
+    const dark = state.phase === "dusk",
+      warm = state.phase === "warm";
+    sun.intensity = dark ? 0.98 : warm ? 2.78 : 1.88;
+    rim.intensity = dark ? 1.25 : 2.18;
+    baseLight.intensity = dark ? 1.12 : 1.83;
+    baseLight.color.set(warm ? "#ffe9c6" : "#d9e4ff");
+    beacon.visible = state.beacon;
+    mill.visible = state.mill;
+    crystals.visible = state.crystals;
+    const key = state.emotion + state.colors.join();
+    if (key !== treeKey) {
+      treeKey = key;
       if (tree) {
         island.remove(tree);
         release(tree);
       }
-      tree = place(island, filamentTree(next.color, next.emotion, glow), 0, 0.04, -0.12, "mood");
-      crownLight.material.color.set(next.color);
+      tree = place(island, filamentTree(state.colors, state.emotion, glow), 0, 0.04, -0.12, "mood");
+      crown.material.color.set(state.colors[0]);
     }
-    if (state?.phase !== next.phase && width) paintSky(sky, width, height, next.phase);
-    state = next;
-    const dark = state.phase === "dusk",
-      warm = state.phase === "warm";
-    sun.intensity = dark ? 0.52 : warm ? 2.9 : 1.66;
-    rim.intensity = dark ? 0.94 : 2.33;
-    baseLight.intensity = dark ? 0.69 : 1.53;
-    baseLight.color.set(warm ? "#ffe2b3" : "#c9dfff");
-    ground.material.color.set(dark ? "#878ada" : warm ? "#ffe6b6" : "#d4daff");
-    crownLight.material.opacity = dark ? 0.29 : 0.55;
-    lantern.visible = state.beacon;
-    beacon.visible = state.beacon;
-    mill.visible = state.mill;
-    crystals.visible = state.crystals;
-    sphere.material.color.set(state.heart);
-    sphere.material.emissive.set(state.heart);
-    release(fruit);
-    fruit.clear();
-    for (const [i, record] of state.records.slice(-12).entries()) {
-      const a = i * 2.4;
-      const ball = place(
-        fruit,
-        new T.Mesh(
-          new T.SphereGeometry(0.135, 12, 9),
-          new T.MeshStandardMaterial({
-            color: record.color,
-            emissive: record.color,
-            emissiveIntensity: 0.53,
-            roughness: 0.22,
-          }),
-        ),
-        Math.cos(a) * (1.27 + (i % 3) * 0.37),
-        3.55 + Math.sin(a) * 0.95,
-        1.33 + Math.cos(a * 2) * 0.3,
-        "ball:" + record.id,
-      );
-      light(ball, record.color, 0, 0, 0.01, 0.75, 0.83);
+    if (heartKey !== state.heart.join()) {
+      heartKey = state.heart.join();
+      if (orb) {
+        heart.remove(orb);
+        release(orb);
+      }
+      orb = place(heart, ball(state.heart, 0.53), 0, 0, 0);
+      heartLight.material.color.set(state.heart[0]);
     }
-    draw(performance.now());
+    fields.forEach((field, i) => {
+      const colors = i ? state.roads[edge(0, i)].palette : state.colors;
+      const main = new T.Color(colors[0]);
+      const mix = main.clone();
+      colors.slice(1).forEach((c) => mix.lerp(new T.Color(c), 0.21));
+      field.material.color.set(dark ? "#bec3e1" : warm ? "#ffe6b6" : "#f4f2ff").lerp(mix, 0.32);
+      field.material.emissive.copy(mix).multiplyScalar(0.072);
+      if (i) halos[i - 1].material.color.copy(main);
+    });
+    refreshRoads();
+    render();
   }
   function resize() {
     width = root.clientWidth;
     height = root.clientHeight;
     if (!width || !height) return;
+    const local = regions[located].worldToLocal(actor.position.clone());
+    narrow = width / height < 0.98;
     renderer.setPixelRatio(Math.min(devicePixelRatio, 1.65));
     renderer.setSize(width, height, false);
-    const unit = Math.min(width / (width < height * 0.88 ? 10.95 : 16.9), height / 14.3);
-    camera.left = -width / (2 * unit);
-    camera.right = -camera.left;
-    camera.top = height / (2 * unit);
-    camera.bottom = -camera.top;
-    island.position.y = (-height * (width < height * 0.88 ? 0.055 : 0.093)) / unit;
+    camera.aspect = width / height;
+    positionRegions();
+    if (!flight) actor.position.copy(regions[located].localToWorld(local));
+    else if (flight.curve) {
+      const { from, to } = flight;
+      flight.curve = path(Math.min(from, to), Math.max(from, to));
+      flight.initial = rest(from);
+    }
+    pins = [...root.querySelectorAll("[data-pin]")];
+    goal = null;
     paintSky(sky, width, height, state?.phase || "night");
-    draw(performance.now());
+    refreshRoads();
+    render();
   }
-  function draw(now) {
-    if (!width) return;
-    const t = reduce.matches ? 0 : now * 0.001;
-    island.rotation.set(pitch, yaw, 0);
-    camera.zoom = scale;
+  const rest = (i) =>
+    regions[i].position.clone().add(vec(0.64, 0.16, 2.16).multiplyScalar(regions[i].scale.x));
+  function shore(from, to, reg, u) {
+    const a = from.clone().sub(reg.position),
+      b = to.clone().sub(reg.position);
+    const angle = Math.atan2(a.x, a.z),
+      delta = Math.atan2(b.x, b.z) - angle;
+    const turn = angle + u * Math.atan2(Math.sin(delta), Math.cos(delta));
+    const radius = T.MathUtils.lerp(a.setY(0).length(), b.setY(0).length(), u);
+    return vec(
+      reg.position.x + radius * Math.sin(turn),
+      T.MathUtils.lerp(from.y, to.y, u),
+      reg.position.z + radius * Math.cos(turn),
+    );
+  }
+  function walkTo(p) {
+    const r = regions[located],
+      d = p.clone().sub(r.position).setY(0);
+    d.clampLength(0, r.scale.x * 2.95);
+    if (d.length() < r.scale.x * (located ? 1.95 : 0.64))
+      d.setLength(r.scale.x * (located ? 1.95 : 0.64));
+    goal = r.position
+      .clone()
+      .add(d)
+      .add(vec(0, 0.15, 0));
+  }
+  function navigate(to) {
+    if (flight) return;
+    follow = false;
+    goal = null;
+    keys.clear();
+    const from = located;
+    const k = edge(from, to);
+    const curve =
+      to >= 0 && from !== to ? roads[k] || path(Math.min(from, to), Math.max(from, to)) : null;
+    flight = {
+      to,
+      from,
+      curve,
+      start: performance.now(),
+      ms: reduce.matches ? 0 : to < 0 || !curve ? 850 : 3300,
+      initial: actor.position.clone(),
+      eye: camera.position.clone(),
+      aim: aim.clone(),
+    };
+    zoom = 1;
+    yaw = 0;
+    pitch = 0.42;
+    if (!flight.ms) render();
+  }
+  function render(dt = 0) {
+    if (!width || !state) return;
+    const now = performance.now();
+    let moving = false,
+      done = false;
+    const id = flight ? flight.to : focus;
+    const global = id === -1;
+    const span = global
+      ? Math.max(narrow ? 29.5 : 23.7, (narrow ? 17.6 : 35.7) / camera.aspect)
+      : Math.max(follow ? 6.3 : 11.1, (follow ? 4.8 : 9.1) / camera.aspect) * regions[id].scale.x;
+    const dist = span / (2 * Math.tan((17 * Math.PI) / 180)) / zoom;
+    if (!flight && focus >= 0) {
+      const x =
+        Number(keys.has("d") || keys.has("arrowright")) -
+        Number(keys.has("a") || keys.has("arrowleft"));
+      const z =
+        Number(keys.has("s") || keys.has("arrowdown")) -
+        Number(keys.has("w") || keys.has("arrowup"));
+      if (x || z)
+        walkTo(
+          actor.position.clone().add(
+            vec(x, 0, z)
+              .normalize()
+              .multiplyScalar(0.18)
+              .applyAxisAngle(vec(0, 1, 0), yaw),
+          ),
+        );
+      if (goal) {
+        const d = goal.clone().sub(actor.position);
+        if (d.length() < 0.01) goal = null;
+        else {
+          moving = true;
+          actor.rotation.y = Math.atan2(d.x, d.z);
+          const reg = regions[located];
+          if (located) {
+            const from = actor.position.clone().sub(reg.position),
+              to = goal.clone().sub(reg.position);
+            const arc = from.angleTo(to) * reg.scale.x * 2.5;
+            actor.position.copy(
+              shore(
+                actor.position,
+                goal,
+                reg,
+                Math.min(1, (dt * 2.62) / Math.max(arc, d.length())),
+              ),
+            );
+          } else actor.position.add(d.clampLength(0, dt * 2.62));
+        }
+      }
+    }
+    const center = global
+      ? vec(0, 0.89, 0)
+      : follow
+        ? actor.position.clone().add(vec(0, 0.75, 0))
+        : regions[id].position.clone().add(vec(0, (id ? 0.99 : 1.31) * regions[id].scale.x, 0));
+    // Fade any landmark between the camera and the traveller, retaining its silhouette.
+    for (const [i, item] of landmarks.entries()) {
+      const offset = actor.position.clone().sub(regions[i + 1].position);
+      const behind =
+        id === i + 1 &&
+        !flight &&
+        pitch < 1.06 &&
+        offset.x * Math.sin(yaw) + offset.z * Math.cos(yaw) < -0.45;
+      if (item.faded !== behind) {
+        item.group.traverse((obj) => {
+          if (!obj.isMesh) return;
+          const mat = obj.material;
+          if (!mat.userData.base)
+            mat.userData.base = { opacity: mat.opacity, transparent: mat.transparent };
+          mat.transparent = behind || mat.userData.base.transparent;
+          mat.opacity = behind ? 0.23 : mat.userData.base.opacity;
+          mat.depthWrite = !behind;
+        });
+        item.faded = behind;
+      }
+    }
+    viewAxis.set(Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
+    const eye = center.clone().addScaledVector(viewAxis, dist);
+    aim.copy(center);
+    camera.position.copy(eye);
+    if (flight) {
+      const f = flight,
+        u = f.ms ? clamp((now - f.start) / f.ms, 0, 1) : 1;
+      const prev = actor.position.clone();
+      if (f.curve) {
+        const progress = ease(clamp((u - 0.13) / 0.69, 0, 1));
+        const p = f.curve.getPointAt(f.from < id ? progress : 1 - progress);
+        p.y += 0.065;
+        actor.position.copy(
+          u < 0.13
+            ? shore(f.initial, p, regions[f.from], ease(u / 0.13))
+            : u > 0.82
+              ? shore(p, rest(id), regions[id], ease((u - 0.82) / 0.18))
+              : p,
+        );
+        const d = actor.position.clone().sub(prev);
+        if (d.length() > 0.0001) actor.rotation.y = Math.atan2(d.x, d.z);
+        moving = true;
+        const fly = actor.position.clone().add(vec(0, 0.55, 0));
+        const a = ease(clamp(u * 4, 0, 1)),
+          b = ease(clamp((u - 0.72) / 0.28, 0, 1));
+        aim.copy(f.aim).lerp(fly, a).lerp(center, b);
+        camera.position
+          .copy(f.eye)
+          .lerp(fly.add(vec(0, 4.9, 9.2)), a)
+          .lerp(eye, b);
+      } else {
+        aim.lerp(f.aim, 1 - ease(u));
+        camera.position.lerp(f.eye, 1 - ease(u));
+      }
+      if (u === 1) {
+        if (!global) {
+          located = id;
+          actor.position.copy(rest(id));
+          actor.rotation.y = 0;
+        }
+        focus = id;
+        flight = null;
+        done = true;
+      }
+    }
+    actor.scale.setScalar(global && !flight ? 1.32 : regions[located].scale.x);
+    avatar.tick(time, moving);
+    camera.lookAt(aim);
     camera.updateProjectionMatrix();
-    if (state?.mill) sails.rotation.z = 0.43 + t * 0.34;
-    rings.rotation.y = t * 0.42;
-    heart.position.y = 1.16 + 0.072 * Math.sin(t * 1.7);
-    particles.rotation.y = t * 0.029;
-    if (tree) tree.rotation.y = Math.sin(t * 0.39) * 0.083;
+    camera.updateMatrixWorld();
+    if (state.mill) sails.rotation.z = 0.43 + time * 0.41;
+    rings.rotation.y = time * 0.51;
+    heart.position.y = 1.16 + 0.088 * Math.sin(time * 1.7);
+    dust.rotation.y = time * 0.009;
+    tree.rotation.y = Math.sin(time * 0.39) * 0.095;
+    lantern.material.opacity = 0.82 + 0.17 * Math.sin(time * 2.6);
+    crystals.rotation.y = Math.sin(time * 0.4) * 0.02;
+    landmarks.forEach((item) => item.tick(time));
+    runners.forEach(({ curve, glint }, i) =>
+      glint.position.copy(curve.getPointAt((time * 0.14 + 0.21 * i) % 1)),
+    );
+    beads.forEach(({ obj, y, j }) => {
+      obj.position.y = y + 0.08 * Math.sin(time * 1.85 + j);
+    });
+    for (const el of pins) {
+      const i = Number(el.dataset.pin),
+        reg = regions[i];
+      const p = reg.position
+        .clone()
+        .add(vec(0, -1.95 * reg.scale.x, 0))
+        .project(camera);
+      el.hidden = !!flight || !global || p.z > 1 || Math.abs(p.x) > 0.99 || Math.abs(p.y) > 0.93;
+      if (!el.hidden) {
+        el.style.left =
+          clamp(((p.x + 1) * width) / 2, el.offsetWidth / 2 + 3, width - el.offsetWidth / 2 - 3) +
+          "px";
+        el.style.top = ((1 - p.y) * height) / 2 + "px";
+      }
+    }
     renderer.render(scene, camera);
+    if (done) arrived(id);
   }
   function animate(now) {
     frame = requestAnimationFrame(animate);
+    if (document.hidden || now - last < 30) return;
+    const dt = Math.min(0.072, (now - last) / 1000);
+    last = now;
     if (
-      document.hidden ||
-      reduce.matches ||
-      now - last < 33 ||
-      root.parentElement.querySelector("dialog[open]")
+      !flight &&
+      (root.parentElement.querySelector("dialog[open]") || (reduce.matches && !goal && !keys.size))
     )
       return;
-    last = now;
-    draw(now);
+    if (!reduce.matches) time += dt;
+    render(dt);
   }
-  const observer = new ResizeObserver(resize);
-  observer.observe(root);
-  resize();
-  frame = requestAnimationFrame(animate);
   const ray = new T.Raycaster();
   function pick(e) {
     const rect = canvas.getBoundingClientRect();
@@ -300,67 +675,114 @@ export function mountScene(root, select, onUnavailable) {
       ),
       camera,
     );
-    const hits = ray.intersectObject(island, true);
-    for (const hit of hits) {
+    for (const hit of ray.intersectObjects([...regions, bridges], true)) {
       if (hit.object.isSprite || hit.object.isPoints) continue;
-      let item = hit.object;
-      while (item && !item.userData.target) item = item.parent;
-      if (item && item.visible) return item.userData.target;
+      let m = hit.object;
+      while (m && !m.userData.target) m = m.parent;
+      if (!m?.visible) continue;
+      const target = m.userData.target;
+      if (target === "core" || target === "mood" || target in { beacon: 1, mill: 1, crystals: 1 })
+        return select(target);
+      if (target.startsWith("ground:") && focus === Number(target.slice(7))) {
+        walkTo(hit.point);
+        return;
+      }
+      return select(target);
+    }
+    if (focus >= 0) {
+      const p = ray.ray.intersectPlane(
+        new T.Plane(vec(0, 1, 0), -regions[focus].position.y),
+        vec(),
+      );
+      if (p) walkTo(p);
     }
   }
-  let drag = null;
   canvas.onpointerdown = (e) => {
-    if (!e.isPrimary) return;
-    drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
+    if (!e.isPrimary || flight) return;
     canvas.setPointerCapture(e.pointerId);
+    drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
   };
   canvas.onpointermove = (e) => {
-    if (!drag) return;
-    if (!e.isPrimary) return;
+    if (!drag || !e.isPrimary || flight) return;
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 6) return;
     drag.moved = true;
-    yaw = T.MathUtils.clamp(drag.yaw + dx * 0.006, -0.85, 0.85);
-    pitch = T.MathUtils.clamp(drag.pitch + dy * 0.003, -0.15, 0.28);
-    draw(performance.now());
+    yaw = drag.yaw - dx * 0.008;
+    pitch = clamp(drag.pitch + dy * 0.006, 0.09, 1.48);
+    render();
   };
   canvas.onpointerup = (e) => {
-    if (!e.isPrimary) return;
-    if (drag && !drag.moved) {
-      const hit = pick(e);
-      if (hit) select(hit);
-    }
+    if (e.isPrimary && drag && !drag.moved && !flight) pick(e);
     drag = null;
   };
   canvas.onpointercancel = () => {
     drag = null;
   };
-  function zoom(amount) {
-    scale = T.MathUtils.clamp(scale + amount, 0.72, 1.55);
-    draw(performance.now());
+  function magnify(n) {
+    if (!flight) {
+      zoom = clamp(zoom + n, 0.63, 2.35);
+      render();
+    }
   }
   canvas.onwheel = (e) => {
     e.preventDefault();
-    zoom(-Math.sign(e.deltaY) * 0.085);
+    magnify(-Math.sign(e.deltaY) * 0.11);
   };
-  function lost() {
-    cancelAnimationFrame(frame);
-    onUnavailable();
+  const clear = () => {
+    keys.clear();
+    goal = null;
+  };
+  function keydown(e) {
+    if (
+      focus < 0 ||
+      flight ||
+      e.altKey ||
+      e.ctrlKey ||
+      e.metaKey ||
+      root.parentElement.querySelector("dialog[open]")
+    )
+      return;
+    const key = e.key.toLowerCase();
+    if (["w", "a", "s", "d", "arrowup", "arrowdown", "arrowleft", "arrowright"].includes(key)) {
+      e.preventDefault();
+      keys.add(key);
+    }
   }
+  const keyup = (e) => keys.delete(e.key.toLowerCase());
+  window.addEventListener("keydown", keydown);
+  window.addEventListener("keyup", keyup);
+  window.addEventListener("blur", clear);
+  const lost = () => {
+    cancelAnimationFrame(frame);
+    clear();
+    onUnavailable();
+  };
   canvas.addEventListener("webglcontextlost", lost);
+  const observer = new ResizeObserver(resize);
+  observer.observe(root);
+  positionRegions();
+  resize();
+  frame = requestAnimationFrame(animate);
   return {
     update,
-    zoom,
-    home() {
-      yaw = pitch = 0;
-      scale = 1;
-      draw(performance.now());
+    navigate,
+    zoom: magnify,
+    angle(mode) {
+      if (flight) return;
+      follow = mode === 2 && focus >= 0;
+      pitch = mode === 1 ? 1.25 : 0.42;
+      yaw = 0;
+      zoom = 1;
+      render();
     },
     dispose() {
       observer.disconnect();
       cancelAnimationFrame(frame);
       canvas.removeEventListener("webglcontextlost", lost);
+      window.removeEventListener("keydown", keydown);
+      window.removeEventListener("keyup", keyup);
+      window.removeEventListener("blur", clear);
       release(scene);
       glow.dispose();
       renderer.dispose();
