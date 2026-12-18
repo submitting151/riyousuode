@@ -24,7 +24,8 @@ function ball(colors, size) {
   );
 }
 import * as T from "three";
-import { blades, lighthouse, terrain, windmill } from "./models";
+import { lighthouse, terrain } from "./models";
+import { fallingLight, formLand } from "./formation";
 import { filamentTree } from "./filaments";
 import { paintSky, randomSource } from "./sky";
 
@@ -101,15 +102,13 @@ export function mountScene(root, select, onUnavailable, arrived) {
   beacon.scale.setScalar(0.53);
   beacon.rotation.y = 0.48;
   const lantern = light(beacon, "#ffb843", 0, 2.55, 0.45, 3.6, 1);
-  const mill = place(island, windmill(), 2.32, 0.06, 0.08, "mill");
-  mill.scale.setScalar(0.52);
-  mill.rotation.y = -0.44;
-  const sails = place(mill, blades(), 0, 1.8, 0.88);
+  const streams = fallingLight(glow);
+  island.add(streams);
   const crystals = place(island, new T.Group(), 0, 0, 0, "crystals");
   for (let j = 0; j < 26; j++) {
     const a = (j * 2.4) % tau,
       r = 2.5 + random() * 0.82;
-    if (Math.sin(a) > 0.87 || Math.abs(Math.sin(a)) < 0.25) continue;
+    if (Math.sin(a) > 0.87 || Math.cos(a) < -0.9) continue;
     const x = Math.cos(a) * r,
       z = Math.sin(a) * r;
     const gem = place(
@@ -126,7 +125,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
       0.24,
       z,
     );
-    gem.scale.y = 1.35 + random() * 2.22;
+    gem.scale.y = 1.7 + random() * 3.1 + (x > 1.9 ? 3 : 0);
     gem.rotation.z = random() - 0.5;
     light(crystals, "#67ccff", x, 0.34, z, 0.8, 0.6);
   }
@@ -240,6 +239,44 @@ export function mountScene(root, select, onUnavailable, arrived) {
     runners = [],
     beads = [],
     pins = [];
+  function syncIslands(forms) {
+    let changed = false;
+    while (regions.length > forms.length + 5) {
+      const old = regions.pop();
+      scene.remove(old);
+      release(old);
+      changed = true;
+    }
+    forms.forEach((form, n) => {
+      const i = n + 5,
+        key = JSON.stringify(form);
+      if (regions[i]?.userData.key === key) return;
+      const reg = regions[i] ?? place(scene, new T.Group(), 0, 0, 0, "island:" + i);
+      if (!regions[i]) {
+        regions.push(reg);
+        changed = true;
+      }
+      release(reg);
+      reg.clear();
+      const model = formLand(form, glow);
+      reg.userData.key = key;
+      reg.userData.tick = model.tick;
+      place(reg, model.group, 0, 0, 0, "ground:" + i);
+    });
+    pins = [...root.querySelectorAll("[data-pin]")];
+    if (changed) {
+      if (located >= regions.length || focus >= regions.length || flight?.to >= regions.length) {
+        flight = null;
+        located = 0;
+        focus = -1;
+        goal = null;
+        actor.position.copy(rest(0));
+        arrived(-1);
+      }
+      positionRegions();
+      roadKey = "";
+    }
+  }
   function positionRegions() {
     const coords = narrow
       ? [
@@ -257,8 +294,18 @@ export function mountScene(root, select, onUnavailable, arrived) {
           [10.9, -2.16, 5.44],
         ];
     regions.forEach((reg, i) => {
-      reg.position.set(...coords[i]);
-      reg.scale.setScalar(i ? (narrow ? 0.68 : i > 2 ? 0.77 : 0.88) : 1);
+      const extra = i - 5;
+      const side = extra % 2 ? 1 : -1;
+      const custom =
+        extra === 0
+          ? [0, narrow ? 8.2 : 4.9, -11.5]
+          : extra === 1
+            ? [0, narrow ? -6.7 : -2.3, 7.3]
+            : narrow
+              ? [side * 5.8, 1 - Math.floor((extra - 2) / 2) * 7, 1 + Math.floor(extra / 2) * 3]
+              : [side * (14 + Math.floor((extra - 2) / 2) * 6), 0.6, 1.7];
+      reg.position.set(...(coords[i] || custom));
+      reg.scale.setScalar(i ? (narrow ? 0.66 : i > 2 ? 0.77 : 0.88) : 1);
     });
   }
   // Endpoints are on the coast. Arc length sampling keeps all ten slots evenly spaced on bends.
@@ -301,7 +348,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
     runners = [];
     for (const [k, data] of Object.entries(state.roads)) {
       const [a, b] = k.split("-").map(Number);
-      if (a && k !== state.active) continue;
+
       const curve = (roads[k] = path(a, b));
       const group = place(bridges, new T.Group(), 0, 0, 0, "road:" + k);
       const color = data.tint;
@@ -372,7 +419,8 @@ export function mountScene(root, select, onUnavailable, arrived) {
     }
   }
   function update(next) {
-    const change = state?.phase !== next.phase;
+    const change = state?.phase !== next.phase || state?.emotion !== next.emotion;
+    syncIslands(next.forms);
     if (!!state?.harbour !== next.harbour) {
       const old = landmarks[0].group;
       regions[1].remove(old);
@@ -381,7 +429,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
       place(regions[1], landmarks[0].group, 0, 0.03, -0.39, "land:1");
     }
     state = next;
-    if (change && width) paintSky(sky, width, height, state.phase);
+    if (change && width) paintSky(sky, width, height, state.phase, state.emotion);
     const dark = state.phase === "dusk",
       warm = state.phase === "warm";
     sun.intensity = dark ? 0.98 : warm ? 2.78 : 1.88;
@@ -389,7 +437,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
     baseLight.intensity = dark ? 1.12 : 1.83;
     baseLight.color.set(warm ? "#ffe9c6" : "#d9e4ff");
     beacon.visible = state.beacon;
-    mill.visible = state.mill;
+
     crystals.visible = state.crystals;
     const key = state.emotion + state.colors.join();
     if (key !== treeKey) {
@@ -411,7 +459,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
       heartLight.material.color.set(state.heart[0]);
     }
     fields.forEach((field, i) => {
-      const colors = i ? state.roads[edge(0, i)].palette : state.colors;
+      const colors = i ? state.palettes[i] : state.colors;
       const main = new T.Color(colors[0]);
       const mix = main.clone();
       colors.slice(1).forEach((c) => mix.lerp(new T.Color(c), 0.21));
@@ -440,7 +488,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
     }
     pins = [...root.querySelectorAll("[data-pin]")];
     goal = null;
-    paintSky(sky, width, height, state?.phase || "night");
+    paintSky(sky, width, height, state?.phase || "night", state?.emotion);
     refreshRoads();
     render();
   }
@@ -470,7 +518,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
       .add(d)
       .add(vec(0, 0.15, 0));
   }
-  function navigate(to) {
+  function navigate(to, connected = false) {
     if (flight) return;
     follow = false;
     goal = null;
@@ -478,7 +526,9 @@ export function mountScene(root, select, onUnavailable, arrived) {
     const from = located;
     const k = edge(from, to);
     const curve =
-      to >= 0 && from !== to ? roads[k] || path(Math.min(from, to), Math.max(from, to)) : null;
+      connected && to >= 0 && from !== to
+        ? roads[k] || path(Math.min(from, to), Math.max(from, to))
+        : null;
     flight = {
       to,
       from,
@@ -502,7 +552,11 @@ export function mountScene(root, select, onUnavailable, arrived) {
     const id = flight ? flight.to : focus;
     const global = id === -1;
     const span = global
-      ? Math.max(narrow ? 29.5 : 23.7, (narrow ? 17.6 : 35.7) / camera.aspect)
+      ? Math.max(
+          narrow ? 29.5 : regions.length > 5 ? 26.5 : 23.7,
+          (narrow ? 17.6 : 35.7) / camera.aspect,
+        ) *
+        (1 + Math.ceil(Math.max(0, regions.length - 9) / 2) * 0.33)
       : Math.max(follow ? 6.3 : 11.1, (follow ? 4.8 : 9.1) / camera.aspect) * regions[id].scale.x;
     const dist = span / (2 * Math.tan((17 * Math.PI) / 180)) / zoom;
     if (!flight && focus >= 0) {
@@ -555,8 +609,8 @@ export function mountScene(root, select, onUnavailable, arrived) {
       const behind =
         id === i + 1 &&
         !flight &&
-        pitch < 1.06 &&
-        offset.x * Math.sin(yaw) + offset.z * Math.cos(yaw) < -0.45;
+        Math.abs(Math.sin(pitch)) < Math.sin(1.06) &&
+        (offset.x * Math.sin(yaw) + offset.z * Math.cos(yaw)) * Math.sign(Math.cos(pitch)) < -0.45;
       if (item.faded !== behind) {
         item.group.traverse((obj) => {
           if (!obj.isMesh) return;
@@ -617,10 +671,19 @@ export function mountScene(root, select, onUnavailable, arrived) {
     }
     actor.scale.setScalar(global && !flight ? 1.32 : regions[located].scale.x);
     avatar.tick(time, moving);
+    // The analytic tangent stays defined at both poles and on the inverted half of the orbit.
+    camera.up.set(
+      -Math.sin(yaw) * Math.sin(pitch),
+      Math.cos(pitch),
+      -Math.cos(yaw) * Math.sin(pitch),
+    );
     camera.lookAt(aim);
     camera.updateProjectionMatrix();
     camera.updateMatrixWorld();
-    if (state.mill) sails.rotation.z = 0.43 + time * 0.41;
+    streams.rotation.y = time * 0.039;
+    streams.children[0].material.opacity = 0.46 + 0.12 * Math.cos(time * 1.4);
+    for (let i = 5; i < regions.length; i++) regions[i].userData.tick(time);
+    actor.visible = located < 5 || !!state.forms[located - 5]?.growth || !!flight;
     rings.rotation.y = time * 0.51;
     heart.position.y = 1.16 + 0.088 * Math.sin(time * 1.7);
     dust.rotation.y = time * 0.009;
@@ -681,7 +744,9 @@ export function mountScene(root, select, onUnavailable, arrived) {
       while (m && !m.userData.target) m = m.parent;
       if (!m?.visible) continue;
       const target = m.userData.target;
-      if (target === "core" || target === "mood" || target in { beacon: 1, mill: 1, crystals: 1 })
+      if (focus < 0 && ["core", "mood", "beacon", "crystals"].includes(target))
+        return select("island:0");
+      if (target === "core" || target === "mood" || target === "beacon" || target === "crystals")
         return select(target);
       if (target.startsWith("ground:") && focus === Number(target.slice(7))) {
         walkTo(hit.point);
@@ -697,26 +762,29 @@ export function mountScene(root, select, onUnavailable, arrived) {
       if (p) walkTo(p);
     }
   }
-  canvas.onpointerdown = (e) => {
+  root.onpointerdown = (e) => {
     if (!e.isPrimary || flight) return;
-    canvas.setPointerCapture(e.pointerId);
+    // Delay capturing label drags so an ordinary tap still activates the button.
+    if (e.target === canvas) canvas.setPointerCapture(e.pointerId);
     drag = { x: e.clientX, y: e.clientY, yaw, pitch, moved: false };
   };
-  canvas.onpointermove = (e) => {
+  root.onpointermove = (e) => {
     if (!drag || !e.isPrimary || flight) return;
     const dx = e.clientX - drag.x,
       dy = e.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 6) return;
+    if (!drag.moved) canvas.setPointerCapture(e.pointerId);
     drag.moved = true;
-    yaw = drag.yaw - dx * 0.008;
-    pitch = clamp(drag.pitch + dy * 0.006, 0.09, 1.48);
+    yaw = drag.yaw - (dx * tau) / Math.max(290, Math.min(900, width * 0.86));
+    pitch = drag.pitch + (dy * tau) / Math.max(290, Math.min(850, height * 0.84));
     render();
   };
-  canvas.onpointerup = (e) => {
-    if (e.isPrimary && drag && !drag.moved && !flight) pick(e);
+  root.onpointerup = (e) => {
+    if (!e.isPrimary) return;
+    if (e.target === canvas && drag && !drag.moved && !flight) pick(e);
     drag = null;
   };
-  canvas.onpointercancel = () => {
+  root.onpointercancel = () => {
     drag = null;
   };
   function magnify(n) {
@@ -786,6 +854,7 @@ export function mountScene(root, select, onUnavailable, arrived) {
       release(scene);
       glow.dispose();
       renderer.dispose();
+      root.onpointerdown = root.onpointermove = root.onpointerup = root.onpointercancel = null;
       canvas.remove();
       sky.remove();
     },

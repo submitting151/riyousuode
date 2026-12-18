@@ -8,7 +8,7 @@ const tau = Math.PI * 2;
 export function filamentTree(palette, emotion, glow) {
   const tree = new T.Group(),
     rng = randomSource(389);
-  const tangled = ["焦虑", "愤怒", "惊恐", "讨厌"].includes(emotion),
+  const tangled = ["焦虑", "愤怒", "惊吓", "讨厌"].includes(emotion),
     low = ["忧伤", "低落"].includes(emotion);
   const crown = emotion === "高兴" ? 1.12 : low ? 0.76 : 1;
   const strands = [],

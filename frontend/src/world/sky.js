@@ -9,6 +9,11 @@ const palettes = {
   night: ["#05091f", "#141b48", "#37235f", "#8167df", "#32abdf", "#fa7db6"],
   warm: ["#241541", "#873961", "#ffa567", "#ff8b64", "#ffd675", "#fe9794"],
   dusk: ["#010410", "#071025", "#16213c", "#24507a", "#304d94", "#5a457e"],
+  高兴: ["#1b1030", "#744326", "#f7ba31", "#ffe680", "#ffbc34", "#fff1ad"],
+  焦虑: ["#100810", "#41170e", "#a94509", "#c85112", "#fd8538", "#b42a09"],
+  愤怒: ["#160415", "#540817", "#f12610", "#ef1832", "#ff4925", "#ff9328"],
+  讨厌: ["#021410", "#0a412e", "#36934f", "#5de593", "#a7e86b", "#26bc85"],
+  惊吓: ["#181339", "#5c478d", "#c3a3fd", "#d196ff", "#d3c0ff", "#b9d4ff"],
 };
 function haze(ctx, x, y, r, color, amount) {
   const g = ctx.createRadialGradient(x, y, 0, x, y, r);
@@ -26,10 +31,10 @@ export function fitCanvas(canvas, w, h) {
   ctx.scale(ratio, ratio);
   return ctx;
 }
-export function paintSky(canvas, w, h, phase) {
+export function paintSky(canvas, w, h, phase, emotion) {
   const ctx = fitCanvas(canvas, w, h),
     random = randomSource(291);
-  const colors = palettes[phase];
+  const colors = palettes[emotion] || palettes[phase];
   const night = ctx.createLinearGradient(0, 0, 0, h);
   for (const [i, t] of [0, 0.42, 0.67, 0.87, 1].entries())
     night.addColorStop(t, colors[[0, 1, 2, 1, 0][i]]);
@@ -86,6 +91,20 @@ export function paintSky(canvas, w, h, phase) {
     ctx.moveTo(x * w, y * h);
     ctx.lineTo(x * w + l, y * h - 0.34 * l);
     ctx.stroke();
+  }
+  if (emotion === "愤怒") {
+    for (let i = 0; i < 380; i++) {
+      const u = random(),
+        x = w * (0.5 + (random() - 0.5) * (0.32 + u)),
+        y = h * (0.83 - u * 0.62);
+      ctx.globalAlpha = (1 - u) * 0.88;
+      ctx.strokeStyle = "#ffad51";
+      ctx.beginPath();
+      ctx.moveTo(x, y);
+      ctx.lineTo(x + (x - w * 0.5) * 0.013, y - random() * 14);
+      ctx.stroke();
+    }
+    haze(ctx, w * 0.5, h * 0.71, w * 0.32, "#ff410d", 0.69);
   }
   ctx.globalCompositeOperation = "source-over";
   ctx.globalAlpha = 1;

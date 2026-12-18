@@ -183,31 +183,3 @@ export function lighthouse() {
   box("#ffd590", 0, 1.35, 0.389, 0.16, 0.24, 0.034);
   return build();
 }
-export function windmill() {
-  const { column, box, build } = sculpture(53);
-  column("#ffe3bb", 0, 0.87, 0, 0.45, 0.77, 1.76, 10);
-  column("#b35262", 0, 2.01, 0, 0.12, 0.78, 0.66, 10);
-  column("#eb7b60", 0, 2.33, 0, 0, 0.22, 0.4, 8);
-  box("#7b4854", 0, 0.35, 0.716, 0.35, 0.68, 0.08);
-  box("#ffd97c", 0.42, 0.84, 0.46, 0.23, 0.3, 0.15);
-  return build();
-}
-export function blades() {
-  const { blob, box, build } = sculpture(31);
-  for (let i = 0; i < 4; i++) {
-    const a = (i * tau) / 4;
-    box("#7b4653", -Math.sin(a) * 0.76, Math.cos(a) * 0.76, 0, 0.075, 1.52, 0.07, a);
-    box(
-      "#fff2c9",
-      -Math.sin(a) * 0.94 + Math.cos(a) * 0.135,
-      Math.cos(a) * 0.94 + Math.sin(a) * 0.135,
-      0,
-      0.25,
-      1.04,
-      0.048,
-      a,
-    );
-  }
-  blob("#ffc16a", 0, 0, 0.1, 0.165);
-  return build();
-}

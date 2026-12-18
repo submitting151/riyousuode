@@ -15,11 +15,12 @@ export function mountScene(
     roads: Record<string, Road>;
     active: string;
     beacon: boolean;
-    mill: boolean;
+    forms: ReturnType<typeof import("./atlas").describe>["form"][];
+    palettes: string[][];
     crystals: boolean;
   }): void;
   zoom(n: number): void;
   angle(mode: number): void;
-  navigate(to: number): void;
+  navigate(to: number, connected?: boolean): void;
   dispose(): void;
 };

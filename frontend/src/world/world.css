@@ -950,3 +950,203 @@
     width: min(300px, 88vw);
   }
 }
+
+.world .isle-index,
+.profile-chip,
+.isle-intro {
+  position: absolute;
+  z-index: 3;
+  left: 3.5%;
+}
+.world .isle-index {
+  bottom: 143px;
+  height: 32px;
+  font-size: 12px;
+}
+.world .profile-chip {
+  top: 134px;
+}
+.isle-intro {
+  top: clamp(138px, 21%, 260px);
+  width: min(308px, 30%);
+  max-height: calc(100dvh - 344px);
+  overflow: auto;
+  padding: 21px 20px;
+  background: linear-gradient(135deg, #11152bea, #16162bc9);
+  border: var(--edge);
+  border-radius: 24px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 18px 50px #03082027;
+  animation: unfold 0.3s ease-out;
+}
+@keyframes unfold {
+  from {
+    opacity: 0;
+    transform: translateY(9px);
+  }
+}
+.isle-intro small {
+  font-size: 12px;
+  color: #ffe2a3;
+}
+.isle-intro h2 {
+  font: 600 25px var(--font-serif);
+  margin: 5px 0 12px;
+}
+.isle-intro h3 {
+  font-size: 13px;
+  color: #ffdda6;
+  margin: 12px 0 4px;
+}
+.isle-intro p {
+  font-size: 14px;
+  color: #edeaf4;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.isle-intro .fold {
+  float: right;
+  padding: 6px;
+  color: #dfd9e9;
+}
+.intro-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 14px;
+}
+.intro-actions button {
+  padding: 8px 13px;
+  font-size: 13px;
+  border-radius: 24px;
+  border: var(--edge);
+  background: #ffffff08;
+}
+.intro-actions .intro-main {
+  background: #ffe3aa;
+  color: #241d39;
+  font-weight: 600;
+}
+.isle-intro button:hover {
+  filter: brightness(1.16);
+}
+.world .isle-pin {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.world .isle-pin i {
+  display: inline-block;
+  margin-right: 6px;
+}
+.world .isle-pin svg {
+  display: inline-block;
+  margin-left: 4px;
+  vertical-align: middle;
+}
+.world .isle-pin[hidden] {
+  display: none;
+}
+.world .isle-pin.central {
+  max-width: min(32vw, 202px);
+}
+.world .isle-pin {
+  touch-action: none;
+}
+.world.travelling .isle-index {
+  display: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .isle-intro {
+    animation: none;
+  }
+}
+@media (max-width: 900px) {
+  .world .isle-index {
+    bottom: 119px;
+    left: 3%;
+  }
+  .world .profile-chip {
+    top: 108px;
+  }
+}
+@media (max-width: 740px), (max-height: 630px) {
+  .isle-intro {
+    top: auto;
+    bottom: 80px;
+    left: 50%;
+    translate: -50% 0;
+    max-height: 30dvh;
+    width: min(94vw, 420px);
+    padding: 14px 17px;
+  }
+  .isle-intro h2 {
+    font-size: 20px;
+    margin: 3px 0 7px;
+  }
+  .isle-intro p {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .isle-intro h3 {
+    margin: 7px 0 3px;
+  }
+  .intro-actions {
+    margin-top: 10px;
+    gap: 5px;
+  }
+  .intro-actions button {
+    font-size: 12px;
+    padding: 7px 10px;
+  }
+  .world:has(.isle-intro) :is(.lens, .mini, .isle-index) {
+    display: none;
+  }
+  .world .isle-index {
+    bottom: max(169px, calc(env(safe-area-inset-bottom) + 151px));
+    padding: 0 9px;
+    height: 28px;
+  }
+  .world:has(.isle-intro) .tour {
+    bottom: auto;
+    top: 106px;
+  }
+  .world:has(.road-strip) .isle-index {
+    display: none;
+  }
+}
+@media (max-width: 690px) {
+  .world .isle-index {
+    left: 50%;
+    translate: -50% 0;
+    bottom: max(104px, calc(env(safe-area-inset-bottom) + 85px));
+  }
+  .world .mini button {
+    height: 26px;
+    width: 34px;
+  }
+  .world .primary-bar {
+    max-width: 100%;
+  }
+  .world .new-memory {
+    padding: 13px 12px;
+    white-space: nowrap;
+  }
+  .world .primary-bar .glass {
+    padding: 0 8px;
+  }
+  .world:has(.road-strip) .tour {
+    bottom: 181px;
+  }
+}
+@media (max-height: 540px) {
+  .world .isle-intro {
+    left: 3%;
+    translate: none;
+    width: 32%;
+    top: 94px;
+    bottom: auto;
+    max-height: calc(100dvh - 156px);
+  }
+}

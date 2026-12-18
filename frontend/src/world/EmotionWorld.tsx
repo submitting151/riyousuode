@@ -13,7 +13,9 @@ import {
   emotions,
   moods,
   edge,
-  pairs,
+  describe,
+  islandColor,
+  generateDesign,
   associate,
   heading,
   type Journal,
@@ -35,7 +37,12 @@ type Panel =
   | "routes"
   | "edit"
   | "name"
-  | "help";
+  | "help"
+  | "found"
+  | "island"
+  | "map"
+  | "consent"
+  | "add";
 function readData(key: string): Journal {
   const raw = localStorage.getItem(key);
   const data = raw === null ? { entries: [], draft: null } : JSON.parse(raw);
@@ -48,6 +55,10 @@ const locations = [
   [82, 21],
   [18, 81],
   [82, 81],
+  [50, 17],
+  [50, 84],
+  [18, 51],
+  [82, 51],
 ];
 function dot(colors: string[]) {
   return <span className="memory-ball" style={swatch(colors)} />;
@@ -61,7 +72,10 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       return { entries: [] };
     }
   });
-  const { labels, core, links, journeys, records, harbour } = useMemo(() => atlas(data), [data]);
+  const { labels, core, links, journeys, records, harbour, members, pairs } = useMemo(
+    () => atlas(data),
+    [data],
+  );
   const prefs = data.memoryIsland || {};
   const [focus, setFocus] = useState(-1),
     [where, setWhere] = useState(0),
@@ -69,7 +83,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
   const [flying, setFlying] = useState<number | null>(null);
   const [mode, setMode] = useState(0);
   const [panel, setPanel] = useState<Panel | null>(null);
-  const [k, setKey] = useState("0-1"),
+  const [roadKey, setKey] = useState(""),
     [expanded, setExpanded] = useState(false);
   const [pages, setPages] = useState<Record<string, number>>({});
   const [route, setRoute] = useState(-1),
@@ -96,17 +110,48 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
     dialog = useRef<HTMLDialogElement>(null);
   const view = useRef<ReturnType<typeof mountScene> | null>(null);
   const busy = useRef(false);
+  const [intro, setIntro] = useState(false);
+  const [writeTarget, setTarget] = useState("0");
+  const [readIsland, setReadIsland] = useState(-1);
+  const [newName, setNewName] = useState("");
+  const [launch, setLaunch] = useState(-1);
+  const [refresh, setRefresh] = useState(0);
+  const [aiStatus, status] = useState("");
+  const [pendingAI, setPendingAI] = useState(false);
   const active = journeys[route];
   const step = active?.stops.indexOf(where) ?? -1;
-  const path = links[k],
-    ends = k.split("-").map(Number);
+  const home = labels[where] ? where : 0;
+  const info = useMemo(
+    () => members.map((entries, i) => describe(entries, prefs.designs?.[i], i)),
+    [data],
+  );
+  const islandInfo = info[home];
+  const connected = !!pairs.length;
+  const k = links[roadKey] ? roadKey : connected ? edge(...(pairs[0] as [number, number])) : "";
+  const path = links[k] || [];
+  const ends = k ? k.split("-").map(Number) : [];
   const caption = ends.map((id) => labels[id]).join(" ↔ ");
+  const roadShown = connected && (expanded || !!active);
+  const byIsland = readIsland >= 0 && !!members[readIsland];
+  const sequence = byIsland ? members[readIsland] : path;
+  const islandList = members[home];
+  function write(destination = String(home)) {
+    setTarget(destination);
+    show("write");
+  }
+  function seeIsland() {
+    setPreview("");
+    setReading("");
+    setIntro(true);
+    setExpanded(false);
+    show(null);
+  }
   const pageNo = Math.min(pages[k] || 0, Math.max(0, Math.ceil(path.length / 10) - 1));
   const current = data.entries.find((m) => m.id === reading);
-  const idx = path.findIndex((m) => m.id === reading);
-  const arrivalRoad = focus > 0 && !ends.includes(focus) ? edge(0, focus) : k;
-  const local = focus > 0 ? links[arrivalRoad].at(-1) || links[edge(0, focus)].at(-1) : undefined;
-  const subject = current || local || core;
+  const idx = sequence.findIndex((m) => m.id === reading);
+  const local = focus > 0 ? members[focus]?.at(-1) : undefined;
+  const subject = current || local || (focus <= 0 ? core || members[0].at(-1) : undefined);
+
   const emotion = moods(preview || subject?.moods)[0];
   const phase =
     !preview && subject?.skyStage && subject.skyStage !== "auto"
@@ -114,7 +159,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       : emotion?.[2] || "night";
   const options = {
     beacon: prefs.beacon !== false,
-    mill: prefs.mill !== false,
+
     crystals: prefs.crystals !== false,
   };
   const blocked = flying !== null;
@@ -123,19 +168,20 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
     setFilter("");
     setPanel(p);
   }
-  function open(m: Memory, key = k) {
-    const actual = links[key].includes(m)
-      ? key
-      : Object.keys(links).find((key) => links[key].includes(m));
-    if (actual) {
-      setKey(actual);
-      setPages((prev) => ({ ...prev, [actual]: Math.floor(links[actual].indexOf(m) / 10) }));
+  function open(m: Memory, key = k, source = -1) {
+    setReadIsland(source);
+    if (source < 0 && links[key]?.includes(m)) {
+      setKey(key);
+      setPages((prev) => ({ ...prev, [key]: Math.floor(links[key].indexOf(m) / 10) }));
     }
     setReading(m.id);
     setPreview("");
     show("read");
   }
   function road(key: string) {
+    if (!links[key]) return;
+    setReadIsland(-1);
+    setIntro(false);
     setKey(key);
     setExpanded(true);
     show("road");
@@ -143,6 +189,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
   function arrive(id: number) {
     setFlying(null);
     setFocus(id);
+    setIntro(id >= 0);
     if (id >= 0) {
       if (where !== id) setLast(where);
       setWhere(id);
@@ -156,9 +203,21 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
     setMode(0);
     setRoute(guide);
     setExpanded(false);
-    if (id >= 0 && where !== id) setKey(edge(where, id));
+    setIntro(false);
+    const nextPair = edge(where, id);
+    if (guide >= 0) {
+      const stops = journeys[guide].stops;
+      const index = stops.indexOf(id);
+      setKey(
+        guide === route && links[nextPair]
+          ? nextPair
+          : edge(stops[Math.max(0, index - 1)], stops[Math.max(1, index)]),
+      );
+    }
+
     if (id === focus) {
       view.current?.angle(0);
+      setIntro(id >= 0);
       return;
     }
     if (!view.current || fallback) {
@@ -166,13 +225,13 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       return;
     }
     setFlying(id);
-    view.current.navigate(id);
+    view.current.navigate(id, guide >= 0 && guide === route && !!links[nextPair]);
   }
   function handle(target: string) {
     if (blocked) return;
     const [type, arg, ...rest] = target.split(":");
     if (type === "core") {
-      if (core) open(core);
+      if (core) open(core, k, 0);
       else show("core");
     }
     if (type === "walk") show("help");
@@ -180,15 +239,14 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
     if (["ground", "land", "island"].includes(type)) {
       const i = Number(arg);
       if (focus !== i) travel(i);
-      else if (i) road(edge(0, i));
-      else handle("core");
+      else seeIsland();
     }
     if (type === "road" || type === "empty") road(arg);
     if (type === "ball") {
       const item = links[arg].find((m) => m.id === rest.join(":"));
       if (item) open(item, arg);
     }
-    if (type === "mill" || type === "beacon" || type === "crystals") toggle(type);
+    if (type === "beacon" || type === "crystals") toggle(type);
   }
   const callbacks = useRef({ handle, arrive });
   callbacks.current = { handle, arrive };
@@ -239,29 +297,33 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       view.current = null;
       const canvas = stage.current!.querySelector("canvas.flat-sky") as HTMLCanvasElement;
       const resize = new ResizeObserver(() =>
-        paintSky(canvas, canvas.clientWidth, canvas.clientHeight, phase),
+        paintSky(canvas, canvas.clientWidth, canvas.clientHeight, phase, emotion?.[0]),
       );
       resize.observe(canvas);
       return () => resize.disconnect();
     }
     const roads: Record<string, Road> = {};
-    for (const [a, b] of pairs) {
-      const key = edge(a, b),
-        items = links[key];
-      const start = Math.min(pages[key] || 0, Math.max(0, Math.ceil(items.length / 10) - 1)) * 10;
-      const shades = palette(
-        key === k && current && items.includes(current) ? current : items.at(-1),
-        tints[b],
-      );
-      roads[key] = {
-        items: items.slice(start, start + 10).map((m) => ({ id: m.id, colors: palette(m) })),
-        palette: shades,
-        tint: shades[0],
-      };
-    }
+    if (roadShown)
+      for (const [a, b] of pairs) {
+        if (edge(a, b) !== k) continue;
+        const key = edge(a, b),
+          items = links[key];
+        const start = Math.min(pages[key] || 0, Math.max(0, Math.ceil(items.length / 10) - 1)) * 10;
+        const shades = palette(
+          key === k && current && items.includes(current) ? current : items.at(-1),
+          islandColor(b),
+        );
+        roads[key] = {
+          items: items.slice(start, start + 10).map((m) => ({ id: m.id, colors: palette(m) })),
+          palette: shades,
+          tint: shades[0],
+        };
+      }
     view.current?.update({
       phase,
       harbour,
+      forms: info.slice(5).map((d) => d.form),
+      palettes: members.map((items, i) => palette(items.at(-1), islandColor(i))),
       emotion: emotion?.[0] || "",
       colors: preview && emotion ? [emotion[1]] : palette(subject),
       heart: palette(core, tints[0]),
@@ -269,7 +331,76 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       roads,
       ...options,
     });
-  }, [data, reading, focus, k, pages, preview, phase, fallback]);
+  }, [data, reading, focus, k, pages, preview, phase, fallback, roadShown]);
+  useEffect(() => {
+    if (launch >= 0 && labels[launch]) {
+      setLaunch(-1);
+      travel(launch);
+    }
+  }, [launch, data]);
+  const enabled = !!prefs.generation?.[home];
+  useEffect(() => {
+    status("");
+    setPendingAI(false);
+    if (blocked || !enabled || focus !== home || !islandList.length || islandInfo.ai) return;
+    const controller = new AbortController();
+    let expired = false;
+    const timeout = setTimeout(() => {
+      expired = true;
+      controller.abort();
+    }, 60000);
+    setPendingAI(true);
+    const failure = () => {
+      if (!controller.signal.aborted || expired)
+        status("生成未完成。已保留日记和本地形态，可重试。");
+    };
+    generateDesign(islandInfo, controller.signal)
+      .then(async (design) => {
+        if (controller.signal.aborted) return;
+        const saved = await change((journal, p) => {
+          if (
+            !p.generation?.[home] ||
+            describe(atlas(journal).members[home]).revision !== design.revision
+          )
+            return;
+          (p.designs ??= {})[home] = design;
+        });
+        if (!saved) failure();
+      })
+      .catch(failure)
+      .finally(() => {
+        clearTimeout(timeout);
+        if (!controller.signal.aborted || expired) setPendingAI(false);
+      });
+    return () => {
+      clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [home, focus, blocked, enabled, islandInfo.revision, !!islandInfo.ai, refresh]);
+  async function setAI(on: boolean) {
+    if (
+      await change((_, p) => {
+        (p.generation ??= {})[home] = on;
+        if (!on && p.designs) delete p.designs[home];
+      })
+    )
+      seeIsland();
+  }
+  async function newIsland() {
+    if (!newName.trim() || saving) return;
+    let i = -1;
+    if (
+      await change((_, p) => {
+        const custom = (p.newIslands ??= []);
+        i = islands.length + custom.length;
+        custom.push(newName.trim());
+      })
+    ) {
+      show(null);
+      setNewName("");
+      setLaunch(i);
+    }
+  }
   useEffect(() => {
     if (panel) {
       if (!dialog.current?.open) dialog.current?.showModal();
@@ -324,16 +455,18 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       travel(0);
     }
   }
-  async function link(id: string, on: boolean) {
+  async function link(id: string, on: boolean, place = k) {
     if (
       await change((journal, p) => {
         if (!journal.entries.some((m) => m.id === id)) throw Error();
-        associate(p, k, id, on);
+        associate(p, place, id, on);
+        if (!place.includes("-") && p.designs) delete p.designs[place];
       })
     ) {
       setReading("");
       setPreview("");
-      road(k);
+      if (place.includes("-")) road(place);
+      else show("island");
     }
   }
   async function save() {
@@ -363,17 +496,20 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
           version: 1,
         };
         j.entries.push(m);
-        for (const [a, b] of pairs) if (!a) associate(p, edge(a, b), id, false);
-        associate(p, k, id, true);
+        associate(p, writeTarget, id, true);
       })
     ) {
-      const slot = path.filter((m) => m.date <= draft.date).length;
-      setPages((prev) => ({ ...prev, [k]: Math.floor(slot / 10) }));
+      if (writeTarget.includes("-")) {
+        const slot = links[writeTarget].filter((m) => m.date <= draft.date).length;
+        setKey(writeTarget);
+        setPages((prev) => ({ ...prev, [writeTarget]: Math.floor(slot / 10) }));
+      } else if (Number(writeTarget) !== focus) travel(Number(writeTarget));
       setReading(id);
       setPreview("");
       setDraft(empty());
       show(null);
-      setExpanded(true);
+      setExpanded(writeTarget.includes("-"));
+      setIntro(!writeTarget.includes("-"));
       setNotice("已保存日记并点亮记忆球");
     }
   }
@@ -440,6 +576,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
     .filter(
       (m) =>
         (panel !== "pick" || !path.includes(m)) &&
+        (panel !== "add" || !islandList.includes(m)) &&
         (!filter || [heading(m), m.date, m.moods, m.summary, m.text].join(" ").includes(filter)),
     )
     .slice()
@@ -452,7 +589,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
   };
   const edit = (i: number) => {
     setEditing(i);
-    setDraftRoute(journeys[i] || { name: "", stops: [0] });
+    setDraftRoute(journeys[i] || { name: "", stops: [] });
     show("edit");
   };
   return (
@@ -483,8 +620,10 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
             className={"isle-pin" + (!i ? " central" : "")}
             data-pin={i}
             style={{
-              ...theme(tints[i]),
-              ...(fallback ? { left: locations[i][0] + "%", top: locations[i][1] + "%" } : {}),
+              ...theme(islandColor(i)),
+              ...(fallback
+                ? { left: (locations[i]?.[0] ?? 50) + "%", top: (locations[i]?.[1] ?? 50) + "%" }
+                : {}),
             }}
             aria-label={"进入" + label}
             onClick={() => travel(i)}
@@ -520,52 +659,90 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
       </div>
       <nav className="mini" aria-label="群岛地图">
         <svg viewBox="0 0 100 100" preserveAspectRatio="none">
-          {pairs.map(([a, b]) =>
-            !a || edge(a, b) === k ? (
-              <line
-                key={edge(a, b)}
-                x1={locations[a][0]}
-                y1={locations[a][1]}
-                x2={locations[b][0]}
-                y2={locations[b][1]}
-                stroke={k === edge(a, b) ? "#fff0b9" : "#bcbdea8c"}
-                strokeDasharray={k === edge(a, b) ? "" : "3 3"}
-              />
-            ) : null,
-          )}
+          {roadShown &&
+            pairs.map(([a, b]) =>
+              edge(a, b) === k && a < 9 && b < 9 ? (
+                <line
+                  key={edge(a, b)}
+                  x1={locations[a][0]}
+                  y1={locations[a][1]}
+                  x2={locations[b][0]}
+                  y2={locations[b][1]}
+                  stroke={k === edge(a, b) ? "#fff0b9" : "#bcbdea8c"}
+                  strokeDasharray={k === edge(a, b) ? "" : "3 3"}
+                />
+              ) : null,
+            )}
         </svg>
-        {labels.map((n, i) => (
+        {labels.slice(0, 9).map((n, i) => (
           <button
             key={i}
             aria-label={"传送到" + n}
             title={n}
             aria-current={i === where}
-            style={{ ...theme(tints[i]), left: locations[i][0] + "%", top: locations[i][1] + "%" }}
+            style={{
+              ...theme(islandColor(i)),
+              left: locations[i][0] + "%",
+              top: locations[i][1] + "%",
+            }}
             onClick={() => travel(i)}
           >
             {i ? n.slice(0, 2) : "心"}
           </button>
         ))}
       </nav>
-      {focus >= 0 && !expanded && !blocked && (
-        <aside className="station">
-          <h2>{labels[focus]}</h2>
-          {focus > 0 ? (
-            <button onClick={() => road(arrivalRoad)}>
-              查看沿途 {links[arrivalRoad].length} 篇日记 ›
-            </button>
-          ) : (
-            <button onClick={() => handle("core")}>
-              {core ? heading(core) : "从日记选择核心"} ›
-            </button>
-          )}
-          <p>
-            {active
-              ? active.name + " · " + (step + 1) + " / " + active.stops.length
-              : "点击地面行走 · 拖动环视"}
-          </p>
-        </aside>
+      {labels.length > 5 && (
+        <button className="isle-index glass" onClick={() => show("map")}>
+          全部岛屿 · {labels.length}
+        </button>
       )}
+      {focus >= 0 &&
+        !expanded &&
+        !blocked &&
+        (intro ? (
+          <aside className="isle-intro" aria-label="岛屿简介">
+            <button className="fold" aria-label="收起简介" onClick={() => setIntro(false)}>
+              <Icon name="x" />
+            </button>
+            <small>
+              {islandList.length} 篇日记{islandInfo.ai ? " · AI 回顾" : ""}
+            </small>
+            <h2>{labels[home]}</h2>
+            <p>{islandInfo.overview}</p>
+            <h3>这座岛如何形成</h3>
+            <p>
+              {islandInfo.reason}
+              {islandList.length > 0 && home >= 5 && islandInfo.terrainReason}
+            </p>
+            {pendingAI && <p role="status">正在根据岛上日记生成…</p>}
+            {aiStatus && <p role="status">{aiStatus}</p>}
+            <div className="intro-actions">
+              <button className="intro-main" onClick={() => show("island")}>
+                岛上日记 · {islandList.length}
+              </button>
+              {!home && (
+                <button onClick={() => handle("core")}>
+                  {core ? "查看核心记忆" : "选择核心记忆"}
+                </button>
+              )}
+              <button
+                onClick={() => (enabled && aiStatus ? setRefresh((v) => v + 1) : show("consent"))}
+              >
+                {enabled
+                  ? aiStatus
+                    ? "重试生成"
+                    : "AI 设置"
+                  : home >= 5
+                    ? "开启 AI 生长"
+                    : "AI 总结"}
+              </button>
+            </div>
+          </aside>
+        ) : (
+          <button className="glass profile-chip" onClick={seeIsland}>
+            {labels[home]} · 简介
+          </button>
+        ))}
       {active && step >= 0 && !blocked && (
         <section className="tour glass">
           <button disabled={!step} onClick={() => travel(active.stops[step - 1], route)}>
@@ -609,7 +786,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
         </aside>
       )}
       <footer>
-        {expanded && (
+        {expanded && connected && (
           <div className="road-strip">
             <div>
               <button onClick={() => road(k)}>
@@ -655,20 +832,26 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
           </div>
         )}
         <div className="primary-bar">
-          <button className="glass" onClick={() => (expanded ? road(k) : setExpanded(true))}>
-            {expanded ? "关联日记" : "展开道路"}
+          <button className="glass" onClick={() => show("found")}>
+            开拓岛屿
           </button>
           <button
             className="new-memory"
-            onClick={() => (!core && data.entries.length ? show("core") : show("write"))}
+            onClick={() => (!core && data.entries.length && focus < 0 ? show("core") : write())}
           >
-            <Icon name={!core && data.entries.length ? "spark" : "pen"} />
-            {!core && data.entries.length ? "选择核心记忆" : "写下回忆"}
+            <Icon name={!core && data.entries.length && focus < 0 ? "spark" : "pen"} />
+            {!core && data.entries.length && focus < 0 ? "选择核心记忆" : "写下回忆"}
           </button>
-          {core && (
-            <button className="glass" onClick={() => handle("core")}>
-              查看核心
+          {connected ? (
+            <button className="glass" onClick={() => (expanded ? road(k) : setExpanded(true))}>
+              {expanded ? "关联日记" : "展开路线"}
             </button>
+          ) : (
+            core && (
+              <button className="glass" onClick={() => handle("core")}>
+                查看核心
+              </button>
+            )
           )}
         </div>
       </footer>
@@ -688,6 +871,77 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
           <button className="close-sheet" aria-label="关闭" onClick={() => show(null)}>
             <Icon name="x" />
           </button>
+          {panel === "found" && (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void newIsland();
+              }}
+            >
+              <h2>开拓岛屿</h2>
+              <p>先为这片星光取个名字。加入日记后，陆地会逐渐成形。</p>
+              <label>
+                新岛名称
+                <input
+                  required
+                  maxLength={9}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="比如，第一次远行"
+                />
+              </label>
+              {labels.includes(newName.trim()) && <p>已经有同名岛屿了。</p>}
+              <button
+                className="world-primary"
+                disabled={saving || !newName.trim() || labels.includes(newName.trim())}
+              >
+                创建并前往
+              </button>
+            </form>
+          )}
+          {panel === "map" && (
+            <>
+              <h2>全部岛屿</h2>
+              {labels.map((s, i) => (
+                <button key={i} className="switch-row" onClick={() => travel(i)}>
+                  {s}
+                  <span>{members[i].length} 篇 ›</span>
+                </button>
+              ))}
+            </>
+          )}
+          {panel === "island" && (
+            <>
+              <h2>{labels[home]}的日记</h2>
+              <p>{islandInfo.overview}</p>
+              <button className="world-primary" onClick={() => show("add")}>
+                加入已有日记
+              </button>
+              <button className="back-core" onClick={() => write()}>
+                写下回忆
+              </button>
+              {list([...islandList].reverse(), (m) => open(m, k, home))}
+            </>
+          )}
+          {panel === "consent" && (
+            <>
+              <h2>{home >= 5 ? "AI 生长" : "AI 总结"}</h2>
+              <p>
+                开启后，进入本岛或更新岛上日记时，会将最近 20 篇的日期、标题、心情和摘要片段发送给
+                DeepSeek。没有摘要时使用正文片段。其他岛的日记不会发送。
+              </p>
+              <h3>岛屿会怎样变化</h3>
+              <p>
+                AI
+                提炼经历和重要时刻，生成本岛简介。自建岛会按内容改变海岸、山峰和植被。关闭后清除本地
+                AI 回顾并恢复本地形态。
+              </p>
+              <button className="world-primary" disabled={saving} onClick={() => setAI(!enabled)}>
+                {enabled ? "关闭本岛 AI" : "同意并开启"}
+              </button>
+            </>
+          )}
+
           {panel === "write" && (
             <form
               onSubmit={(e) => {
@@ -696,7 +950,21 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
               }}
             >
               <h2>写下回忆</h2>
-              {pickRoad}
+              <label>
+                记录位置
+                <select value={writeTarget} onChange={(e) => setTarget(e.target.value)}>
+                  {labels.map((label, i) => (
+                    <option key={i} value={i}>
+                      {label}
+                    </option>
+                  ))}
+                  {pairs.map(([a, b]) => (
+                    <option key={edge(a, b)} value={edge(a, b)}>
+                      {labels[a]} ↔ {labels[b]}
+                    </option>
+                  ))}
+                </select>
+              </label>
               <div className="field-pair">
                 <label>
                   日期
@@ -756,17 +1024,19 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
               </button>
             </form>
           )}
-          {(panel === "core" || panel === "pick" || panel === "archive") && (
+          {(panel === "core" || panel === "pick" || panel === "add" || panel === "archive") && (
             <>
               <h2>
                 {panel === "core"
                   ? "选择核心记忆"
                   : panel === "archive"
                     ? "记忆册"
-                    : "关联已有日记"}
+                    : panel === "add"
+                      ? "加入" + labels[home]
+                      : "关联已有日记"}
               </h2>
               {panel === "core" && (
-                <p>选择后，按日记中的重要时刻在本机匹配主题岛。原日记保持不变。</p>
+                <p>仅将这篇日记置于核心，保留原文。岛屿之间的联系由你在叙事路线中创建。</p>
               )}
               {panel === "pick" && pickRoad}
               {panel === "archive" && (
@@ -781,12 +1051,21 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                 onChange={(e) => setFilter(e.target.value)}
               />
               {list(choices, (m) => {
-                if (panel === "pick") void link(m.id, true);
+                if (panel === "add") void link(m.id, true, String(home));
+                else if (panel === "pick") void link(m.id, true);
                 else if (panel === "core") void setCore(m.id);
-                else open(m);
+                else
+                  open(
+                    m,
+                    k,
+                    members.findIndex((items) => items.includes(m)),
+                  );
               })}
               {!choices.length && <p>暂无匹配日记。</p>}
-              <button className="world-primary" onClick={() => show("write")}>
+              <button
+                className="world-primary"
+                onClick={() => write(panel === "pick" ? k : String(home))}
+              >
                 写下回忆
               </button>
             </>
@@ -805,7 +1084,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
               <button className="world-primary" onClick={() => show("pick")}>
                 关联已有日记
               </button>
-              <button className="back-core" onClick={() => show("write")}>
+              <button className="back-core" onClick={() => write(k)}>
                 写下回忆
               </button>
               {path.length ? list(path, (m) => open(m)) : <p>这两座岛之间还没有日记。</p>}
@@ -816,7 +1095,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
               <>
                 <p>
                   {current.date}
-                  {idx >= 0 ? " · " + caption : ""}
+                  {idx >= 0 ? " · " + (byIsland ? labels[readIsland] : caption) : ""}
                 </p>
                 <h2>{heading(current)}</h2>
                 <div className="memory-tone">
@@ -827,13 +1106,16 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                 <article>{current.summary || current.text}</article>
                 {idx >= 0 && (
                   <div className="reader-nav">
-                    <button disabled={!idx} onClick={() => open(path[idx - 1])}>
+                    <button disabled={!idx} onClick={() => open(sequence[idx - 1], k, readIsland)}>
                       ‹ 上一段
                     </button>
                     <span>
-                      {idx + 1} / {path.length}
+                      {idx + 1} / {sequence.length}
                     </span>
-                    <button disabled={idx === path.length - 1} onClick={() => open(path[idx + 1])}>
+                    <button
+                      disabled={idx === sequence.length - 1}
+                      onClick={() => open(sequence[idx + 1], k, readIsland)}
+                    >
                       下一段 ›
                     </button>
                   </div>
@@ -853,7 +1135,22 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                     设为核心记忆
                   </button>
                 )}
-                {idx >= 0 && (
+                {idx >= 0 && byIsland && home === readIsland && (
+                  <>
+                    <button className="back-core" onClick={() => show("island")}>
+                      返回岛上日记
+                    </button>
+                    {!(current === core && !home) && (
+                      <button
+                        className="back-core"
+                        onClick={() => link(current.id, false, String(home))}
+                      >
+                        移出本岛，保留原日记
+                      </button>
+                    )}
+                  </>
+                )}
+                {idx >= 0 && !byIsland && (
                   <>
                     <button className="back-core" onClick={() => road(k)}>
                       查看整条道路
@@ -870,12 +1167,25 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
           {panel === "routes" && (
             <>
               <h2>叙事路线</h2>
+              {!journeys.length && (
+                <p>目前各岛独立。按顺序选两座或更多岛屿，保存后才会连成路线。</p>
+              )}
               {journeys.map((j, i) => (
                 <section key={i} className="itinerary">
                   <h3>{j.name}</h3>
                   <p>{j.stops.map((n) => labels[n]).join(" → ")}</p>
                   <div className="reader-nav">
                     <button onClick={() => edit(i)}>调整顺序</button>
+                    <button
+                      onClick={() => {
+                        setKey(edge(j.stops[0], j.stops[1]));
+                        setExpanded(true);
+                        setIntro(false);
+                        show(null);
+                      }}
+                    >
+                      查看路线
+                    </button>
                     <button onClick={() => travel(j.stops[0], i)}>开始旅程 ›</button>
                   </div>
                 </section>
@@ -883,9 +1193,11 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
               <button className="world-primary" onClick={() => edit(-1)}>
                 新建路线
               </button>
-              <button className="back-core" onClick={() => road(k)}>
-                查看两岛间日记
-              </button>
+              {connected && (
+                <button className="back-core" onClick={() => road(k)}>
+                  查看两岛间日记
+                </button>
+              )}
             </>
           )}
           {panel === "edit" && (
@@ -897,9 +1209,17 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                   ...draftRoute,
                   name: draftRoute.name.trim(),
                 };
-                if (await change((_, p) => (p.journeys = items))) {
+                if (
+                  await change((_, p) => {
+                    p.journeys = items;
+                    p.explicitJourneys = true;
+                  })
+                ) {
                   setRoute(-1);
-                  show("routes");
+                  setKey(edge(draftRoute.stops[0], draftRoute.stops[1]));
+                  setExpanded(true);
+                  setIntro(false);
+                  show(null);
                 }
               }}
             >
@@ -949,11 +1269,13 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                   className="back-core"
                   onClick={async () => {
                     if (
-                      await change(
-                        (_, p) => (p.journeys = journeys.filter((_, i) => i !== editing)),
-                      )
+                      await change((_, p) => {
+                        p.journeys = journeys.filter((_, i) => i !== editing);
+                        p.explicitJourneys = true;
+                      })
                     ) {
                       setRoute(-1);
+                      setExpanded(false);
                       show("routes");
                     }
                   }}
@@ -1001,14 +1323,14 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
           {panel === "decor" && (
             <>
               <h2>岛屿装扮</h2>
-              {(["beacon", "mill", "crystals"] as const).map((key, i) => (
+              {(["beacon", "crystals"] as const).map((key, i) => (
                 <button
                   key={key}
                   className="switch-row"
                   aria-pressed={options[key]}
                   onClick={() => toggle(key)}
                 >
-                  {["引路灯塔", "风车", "星光水晶"][i]}
+                  {["引路灯塔", "星光水晶"][i]}
                   <span>{options[key] ? "已开启" : "已关闭"}</span>
                 </button>
               ))}
@@ -1034,7 +1356,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                 <summary>
                   <Icon name="lock" /> AI 专属岛屿 · 付费解锁
                 </summary>
-                <p>尚未开放。当前仅展示入口，不会上传日记。</p>
+                <p>付费装扮尚未开放。自建岛可在简介中单独开启 AI 生长。</p>
               </details>
             </>
           )}
@@ -1044,7 +1366,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
                 e.preventDefault();
                 if (
                   await change((_, p) => {
-                    const names = [...(p.names || islands.slice(1))];
+                    const names = [...(p.names || [])];
                     names[selected - 1] = name.trim();
                     p.names = names;
                   })
@@ -1067,7 +1389,7 @@ export default function EmotionWorld({ storageKey, dateKey }: Props) {
               <h2>探索记忆群岛</h2>
               <h3>从一篇日记开始</h3>
               <p>
-                在记忆册选定核心，系统按日记内容匹配主题。点击道路或展开道路，选择两座岛，可补充或移除关联。
+                在记忆册选定核心。开拓新岛后，在简介中加入已有日记，或写下回忆。只有亲自编排叙事路线才会连接岛屿。
               </p>
               <h3>移动与观察</h3>
               <p>
